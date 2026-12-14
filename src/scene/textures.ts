@@ -110,6 +110,8 @@ export interface TextureBundle {
   spotNormal: THREE.DataTexture;
   coinMap: THREE.CanvasTexture;
   coinNormal: THREE.DataTexture;
+  /** Toldo listrado das bancas (economia e política). */
+  awningMap: THREE.CanvasTexture;
   skyTexture: THREE.CanvasTexture;
   dispose: () => void;
 }
@@ -361,6 +363,22 @@ export function createProceduralTextures(): TextureBundle {
   const coinMap = makeCanvasTexture(coinCanvas, 1, true);
   const coinNormal = heightToNormalTexture(coinHeight, coinSize, 2.2, 1);
 
+  // 6b. Striped market awning (economy / politics stalls)
+  const awningCanvas = document.createElement('canvas');
+  awningCanvas.width = 128;
+  awningCanvas.height = 32;
+  const aCtx = awningCanvas.getContext('2d')!;
+  const stripes = 8;
+  for (let i = 0; i < stripes; i++) {
+    aCtx.fillStyle = i % 2 === 0 ? '#e85d4a' : '#fff4e0';
+    aCtx.fillRect((i * 128) / stripes, 0, 128 / stripes + 1, 32);
+  }
+  aCtx.fillStyle = 'rgba(0, 0, 0, 0.12)';
+  aCtx.fillRect(0, 26, 128, 6);
+  const awningMap = makeCanvasTexture(awningCanvas, 1, true);
+  awningMap.wrapS = THREE.ClampToEdgeWrapping;
+  awningMap.wrapT = THREE.ClampToEdgeWrapping;
+
   // 7. Soft atmospheric sky backdrop gradient
   const skyCanvas = document.createElement('canvas');
   skyCanvas.width = 32;
@@ -391,6 +409,7 @@ export function createProceduralTextures(): TextureBundle {
     spotNormal,
     coinMap,
     coinNormal,
+    awningMap,
     skyTexture,
     dispose() {
       grassMap.dispose();
@@ -406,6 +425,7 @@ export function createProceduralTextures(): TextureBundle {
       spotNormal.dispose();
       coinMap.dispose();
       coinNormal.dispose();
+      awningMap.dispose();
       skyTexture.dispose();
     },
   };

@@ -1,13 +1,15 @@
 import React from 'react';
+import type { ScenarioVocab } from '../engine/types';
 import type { CloseupHudData } from '../scene/worldController';
 
 interface CloseupBoardProps {
   data: CloseupHudData | null;
   visible: boolean;
   onClose: () => void;
+  vocab?: ScenarioVocab;
 }
 
-export const CloseupBoard: React.FC<CloseupBoardProps> = ({ data, visible, onClose }) => {
+export const CloseupBoard: React.FC<CloseupBoardProps> = ({ data, visible, onClose, vocab }) => {
   if (!visible || !data) return null;
 
   const { encounter, speciesA, speciesB, currentRoundIndex } = data;
@@ -18,11 +20,11 @@ export const CloseupBoard: React.FC<CloseupBoardProps> = ({ data, visible, onClo
     <div className="hud-card closeup-card">
       <div className="closeup-top">
         <span className="closeup-title">
-          {rounds.length} {rounds.length === 1 ? 'RODADA' : 'RODADAS'} · MONTINHO #{data.spotIndex + 1}
+          {rounds.length} {rounds.length === 1 ? 'RODADA' : 'RODADAS'} · {(vocab?.spotLabel ?? 'Montinho').toUpperCase()} #{data.spotIndex + 1}
         </span>
         <div className="closeup-key">
-          <span className="dot-mini coop" /> dividiu
-          <span className="dot-mini defect" /> tomou
+          <span className="dot-mini coop" /> {vocab?.coopPast ?? 'dividiu'}
+          <span className="dot-mini defect" /> {vocab?.defectPast ?? 'tomou'}
           <button type="button" className="icon-ghost-btn" onClick={onClose} title="Fechar painel">
             ×
           </button>

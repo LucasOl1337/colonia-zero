@@ -2,12 +2,12 @@
 
 1. **Quem usa:** Lucas (criador do canal e operador de experimentos), uso frequente no notebook (1366×768) e em tela dividida (900×1000) ou tela cheia para gravação de vídeos.
 2. **As 3 tarefas mais frequentes:**
-   - Escolher um cenário/preset (ex.: os 4 mundos de cooperação ou Economia dos R$ 100), rodar a simulação 3D e acompanhar o gráfico populacional ao vivo.
-   - Ajustar regras da simulação ou criar/editar espécies (comportamento fixo ou agente de IA via 9Router com prompt próprio) e ver o efeito na hora.
-   - Rodar testes de população em lote (50–200 mundos em Monte Carlo) para validar resultados estatísticos e exportar os dados.
+   - No menu inicial, escolher ou montar um cenário (cooperação, economia, domínio, debate, política/escolha de líder), ajustar grupos, regras e modelos de IA (Codex, Claude, Gemini, Grok) e iniciar; depois acompanhar o palco 3D, o gráfico da métrica do cenário e os eventos (eleição, golpe, domínio, consenso).
+   - Ajustar regras ou grupos ao vivo no painel lateral e ver o efeito; rodar lotes Monte Carlo para validar.
+   - Rever runs no histórico e transformar uma run em vídeo (16:9 ou Shorts) com o pacote de texto do YouTube.
 3. **Objeto principal:** O palco 3D interativo da ilha/terrário com os bichinhos animados e o gráfico de evolução ao vivo.
 4. **O que precisa ver ao mesmo tempo:** O palco 3D vivo, os controles de reprodução (play/pause, velocidade, geração) e a distribuição populacional atual; ao editar regras ou prompts de IA, manter o palco 3D visível ao lado.
-5. **Tamanho real dos dados:** 4 a 10 espécies simultâneas; 20 a 200 bichinhos na arena (40–100 montinhos); histórico de até 2.000 gerações no gráfico; prompts de IA entre 200 e 2.000 caracteres; lote Monte Carlo de 20 a 200 mundos.
+5. **Tamanho real dos dados:** 2 a 10 grupos simultâneos (até 4 famílias de IA); 20 a 200 bichinhos na arena (40–100 montinhos); histórico de até 2.000 gerações no gráfico; prompts de IA entre 200 e 2.000 caracteres; lote Monte Carlo de 20 a 200 mundos.
 6. **Estado:** A simulação pode rodar em tempo real (animada) ou acelerada; edições de regras passam a valer imediatamente na próxima geração (ou ao reiniciar pelo botão único no rodapé do painel lateral).
 
 ---

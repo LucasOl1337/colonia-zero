@@ -1,60 +1,43 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
+import {
+  AI_FAMILY_DEFAULT_MODEL,
+  channelOfModel,
+  familyOfModel,
+  type AiBatchMeta,
+  type AiChannelStatus,
+  type AiFamily,
+  type AiModelInfo,
+  type AiStatus,
+  type AiTestResult,
+} from '../src/engine/aiModels';
+import type { AiDecisionRequestItem, AiDecisionResult, AiOption } from '../src/engine/types';
+import {
+  buildNarrationPrompt,
+  isNarrationStyle,
+  parseNarrationScript,
+  type NarrationRequest,
+  type NarrationResult,
+} from '../src/engine/narration';
+import {
+  agyChannel,
+  askModel,
+  buildCatalog,
+  errorText,
+  fetchRouterModels,
+  grokChannel,
+  listRouters,
+  pickRouter,
+  shutdownChannels,
+  type RouterConfig,
+} from './aiChannels';
 
-interface AiDecisionRequestItem {
-  requestId: string;
-  agentId: number;
-  speciesId: string;
-  speciesName: string;
-  partnerSpeciesName: string;
-  systemPrompt: string;
-  model: string;
-  temperature: number;
-  scenario: 'food-dilemma' | 'economy-100';
-  generation: number;
-  roundIndex: number;
-  totalRounds: number;
-  myHistory: Array<'cooperate' | 'defect'>;
-  partnerHistory: Array<'cooperate' | 'defect'>;
-  myWealth: number;
-  partnerWealth: number;
-  errorRate: number;
-}
+/** Situações por chamada: um lote maior economiza chamadas, mas uma falha derruba mais decisões. */
+const CHUNK_SIZE = 6;
+/** Chamadas simultâneas por canal. */
+const PARALLEL = { router: 4, agy: 3, grok: 2 } as const;
 
-interface RouterConfig {
-  routerName: string;
-  baseUrl: string;
-  apiKey: string;
-}
-
-const PREFERRED_FAST_MODELS = [
-  'cx/gpt-6-luna',
-  'oc/deepseek-v4.1-flash-free',
-  'cc/claude-haiku-5-5',
-  'cx/gpt-6.1-terra',
-  'gemini/gemini-3.8-flash',
-];
-
-function resolveRouterConfig(): RouterConfig {
-  const hostingerUrl = process.env.NINEROUTER_HOSTINGER_BASE_URL;
-  const hostingerKey = process.env.NINEROUTER_HOSTINGER_API_KEY;
-  if (hostingerUrl && hostingerKey) {
-    return {
-      routerName: '9Router Hostinger',
-      baseUrl: hostingerUrl.replace(/\/+$/, ''),
-      apiKey: hostingerKey,
-    };
-  }
-  const railwayUrl =
-    process.env.NINE_ROUTER_BASE_URL ||
-    (process.env.NINEROUTER_URL ? `${process.env.NINEROUTER_URL.replace(/\/+$/, '')}/v1` : '');
-  const railwayKey = process.env.NINEROUTER_API_KEY || process.env.NINEROUTER_KEY || '';
-  return {
-    routerName: '9Router Railway',
-    baseUrl: railwayUrl.replace(/\/+$/, ''),
-    apiKey: railwayKey,
-  };
-}
+const FAMILIES: Array<Exclude<AiFamily, 'outros'>> = ['codex', 'claude', 'gemini', 'grok'];
 
 function readJsonBody<T>(req: IncomingMessage): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -78,293 +61,496 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload));
 }
 
-function extractCompletionContent(rawBody: string): string {
-  const trimmed = rawBody.trim();
-  // Some 9Router backends (e.g. cc/*) return SSE even when stream:false is passed
-  if (trimmed.startsWith('data:')) {
-    const parts: string[] = [];
-    for (const line of trimmed.split(/\r?\n/)) {
-      const l = line.trim();
-      if (!l.startsWith('data:')) continue;
-      const payload = l.slice(5).trim();
-      if (!payload || payload === '[DONE]') continue;
-      try {
-        const chunk = JSON.parse(payload) as {
-          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
-        };
-        const piece = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content ?? '';
-        if (piece) parts.push(piece);
-      } catch {
-        // ignore partial non-JSON lines
-      }
-    }
-    return parts.join('');
-  }
-
-  const data = JSON.parse(trimmed) as {
-    choices?: Array<{ message?: { content?: string } }>;
-  };
-  return data.choices?.[0]?.message?.content || '';
-}
-
-function parseDecisionText(rawText: string): { action: 'cooperate' | 'defect'; thought: string } {
-  const cleaned = rawText
-    .replace(/```json\s*/gi, '')
-    .replace(/```\s*/g, '')
-    .trim();
-
-  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
-  if (jsonMatch) {
-    try {
-      const obj = JSON.parse(jsonMatch[0]) as { action?: string; thought?: string };
-      const act = String(obj.action || '').toLowerCase();
-      const action: 'cooperate' | 'defect' =
-        act.includes('defect') || act.includes('tomar') || act.includes('trair') || act.includes('brigar')
-          ? 'defect'
-          : 'cooperate';
-      const thought = String(obj.thought || 'Decisão estratégica tomada.').slice(0, 120);
-      return { action, thought };
-    } catch {
-      // fall through
-    }
-  }
-
-  const lower = cleaned.toLowerCase();
-  const isDefect =
-    lower.includes('"defect"') ||
-    lower.includes('tomar') ||
-    lower.includes('trair') ||
-    lower.includes('atacar');
-  return {
-    action: isDefect ? 'defect' : 'cooperate',
-    thought: cleaned.slice(0, 100) || 'Decisão baseada no histórico.',
-  };
-}
-
-function buildUserPrompt(item: AiDecisionRequestItem): string {
-  const fmt = (h: Array<'cooperate' | 'defect'>) =>
-    h.length === 0 ? 'nenhuma ainda' : h.map((a) => (a === 'cooperate' ? 'DIVIDIU' : 'TOMOU')).join(', ');
-
-  if (item.scenario === 'economy-100') {
-    return [
-      `Cenário: Economia de trocas. Geração ${item.generation}, rodada ${item.roundIndex + 1} de ${item.totalRounds}.`,
-      `Seu saldo atual: R$ ${item.myWealth.toFixed(0)} | Saldo do parceiro: R$ ${item.partnerWealth.toFixed(0)}.`,
-      `Chance de ruído/erro na comunicação: ${(item.errorRate * 100).toFixed(0)}%.`,
-      `Suas ações anteriores com este parceiro: ${fmt(item.myHistory)}.`,
-      `Ações anteriores do parceiro: ${fmt(item.partnerHistory)}.`,
-      `Escolha entre "cooperate" (negociar justo, gerando excedente mútuo) ou "defect" (tentar levar vantagem).`,
-      `Responda APENAS JSON válido: {"action":"cooperate"|"defect","thought":"motivo curto em pt-BR (máx 10 palavras)"}`,
-    ].join('\n');
-  }
-
-  return [
-    `Cenário: Ilha da comida limitada (2 pães por montinho). Geração ${item.generation}, rodada ${item.roundIndex + 1} de ${item.totalRounds}.`,
-    `Regras: dividir+dividir = ambos sobrevivem; tomar vs dividir = quem toma lucra e pode ter filhote, quem dividiu sofre; tomar+tomar = briga custosa (ambos perdem muito).`,
-    `Chance de erro acidental ao tentar dividir: ${(item.errorRate * 100).toFixed(0)}%.`,
-    `Suas jogadas anteriores neste encontro: ${fmt(item.myHistory)}.`,
-    `Jogadas anteriores deste parceiro: ${fmt(item.partnerHistory)}.`,
-    `Responda APENAS JSON válido: {"action":"cooperate"|"defect","thought":"motivo curto em pt-BR (máx 10 palavras)"}`,
-  ].join('\n');
-}
-
-async function queryModelForItem(
-  router: RouterConfig,
-  item: AiDecisionRequestItem,
-  fallbackModel: string,
-): Promise<{ action: 'cooperate' | 'defect'; thought: string; model: string; usedFallback: boolean }> {
-  const model = item.model || fallbackModel;
-  if (!router.baseUrl || !model) {
-    return {
-      action: item.partnerHistory[item.partnerHistory.length - 1] === 'defect' ? 'defect' : 'cooperate',
-      thought: 'Fallback local: 9Router não configurado.',
-      model: model || 'local-fallback',
-      usedFallback: true,
-    };
-  }
-
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 14000);
+function hostOf(url: string): string {
   try {
-    const resp = await fetch(`${router.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(router.apiKey ? { Authorization: `Bearer ${router.apiKey}` } : {}),
-      },
-      body: JSON.stringify({
-        model,
-        stream: false,
-        temperature: item.temperature ?? 0.4,
-        max_tokens: 90,
-        messages: [
-          {
-            role: 'system',
-            content: `${item.systemPrompt}\nSempre responda exclusivamente em JSON compacto: {"action":"cooperate"|"defect","thought":"frase curta em pt-BR"}`,
-          },
-          { role: 'user', content: buildUserPrompt(item) },
-        ],
-      }),
-      signal: controller.signal,
-    });
-
-    if (!resp.ok) {
-      throw new Error(`HTTP ${resp.status}`);
-    }
-
-    const rawBody = await resp.text();
-    const content = extractCompletionContent(rawBody);
-    const parsed = parseDecisionText(content);
-    return {
-      action: parsed.action,
-      thought: parsed.thought,
-      model,
-      usedFallback: false,
-    };
-  } catch (err) {
-    const lastThem = item.partnerHistory[item.partnerHistory.length - 1];
-    return {
-      action: lastThem === 'defect' ? 'defect' : 'cooperate',
-      thought: `Fallback (${err instanceof Error ? err.message : 'erro'}): seguiu reciprocidade.`,
-      model,
-      usedFallback: true,
-    };
-  } finally {
-    clearTimeout(timeout);
+    return new URL(url).host;
+  } catch {
+    return '';
   }
 }
 
-function attachMiddleware(middlewares: { use: (handler: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void }) {
-  let cachedModels: string[] = [];
-  let cachedDefaultModel = 'cx/gpt-6-luna';
-  let lastModelFetch = 0;
+// -----------------------------------------------------------------------------
+// Catálogo e status
+// -----------------------------------------------------------------------------
 
-  async function fetchModels(router: RouterConfig): Promise<{ ok: boolean; models: string[]; defaultModel: string; error?: string }> {
-    if (!router.baseUrl) {
-      return { ok: false, models: [], defaultModel: '', error: 'Variáveis do 9Router ausentes no ambiente.' };
-    }
-    const now = Date.now();
-    if (cachedModels.length > 0 && now - lastModelFetch < 60_000) {
-      return { ok: true, models: cachedModels, defaultModel: cachedDefaultModel };
-    }
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 5000);
+interface Catalog {
+  router: RouterConfig | null;
+  routerError: string;
+  models: AiModelInfo[];
+  familyDefaults: Partial<Record<AiFamily, string>>;
+  defaultModel: string;
+}
+
+async function loadCatalog(routerId: string | undefined, waitForAgy: boolean): Promise<Catalog> {
+  const router = pickRouter(routerId);
+  let routerModels: string[] = [];
+  let routerError = '';
+  if (router) {
     try {
-      const resp = await fetch(`${router.baseUrl}/models`, {
-        headers: router.apiKey ? { Authorization: `Bearer ${router.apiKey}` } : {},
-        signal: controller.signal,
-      });
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const json = (await resp.json()) as { data?: Array<{ id: string }> };
-      const ids = (json.data || [])
-        .map((m) => m.id)
-        .filter((id) => !id.includes('[1m]') && !id.includes('review'));
-      cachedModels = ids;
-      cachedDefaultModel =
-        PREFERRED_FAST_MODELS.find((pref) => ids.includes(pref)) || ids[0] || 'cx/gpt-6-luna';
-      lastModelFetch = now;
-      return { ok: true, models: cachedModels, defaultModel: cachedDefaultModel };
+      routerModels = await fetchRouterModels(router);
     } catch (err) {
-      return {
-        ok: false,
-        models: cachedModels,
-        defaultModel: cachedDefaultModel,
-        error: err instanceof Error ? err.message : 'Falha ao consultar 9Router',
-      };
-    } finally {
-      clearTimeout(timeout);
+      routerError = errorText(err);
+    }
+  } else {
+    routerError = 'variáveis do 9Router ausentes no ambiente';
+  }
+
+  if (agyChannel.installed && !agyChannel.checked) {
+    const warm = agyChannel.warm();
+    if (waitForAgy) {
+      // A primeira sessão do agy leva alguns segundos; o status não fica preso nela
+      await Promise.race([warm, new Promise((r) => setTimeout(r, 8000))]);
     }
   }
 
+  const models = buildCatalog(routerModels, router?.name ?? '9Router');
+  const ids = new Set(models.map((m) => m.id));
+  const familyDefaults: Partial<Record<AiFamily, string>> = {};
+  for (const family of FAMILIES) {
+    const preferred = AI_FAMILY_DEFAULT_MODEL[family];
+    const ofFamily = models.filter((m) => m.family === family);
+    const pick = ids.has(preferred)
+      ? preferred
+      : (ofFamily.find((m) => m.recommended) ?? ofFamily[0])?.id;
+    if (pick) familyDefaults[family] = pick;
+  }
+  const defaultModel = FAMILIES.map((f) => familyDefaults[f]).find(Boolean) ?? models[0]?.id ?? '';
+  return { router, routerError, models, familyDefaults, defaultModel };
+}
+
+function buildStatus(catalog: Catalog): AiStatus {
+  const { router, routerError, models } = catalog;
+  const routerCount = models.filter((m) => m.channel === 'router').length;
+  const agyCount = models.filter((m) => m.channel === 'agy').length;
+
+  const channels: AiChannelStatus[] = [
+    {
+      id: 'router',
+      label: router?.name ?? '9Router',
+      ok: Boolean(router) && !routerError,
+      detail: routerError
+        ? `sem conexão (${routerError})`
+        : `${hostOf(router?.baseUrl ?? '')} · ${routerCount} modelos (Codex e Claude)`,
+    },
+    {
+      id: 'agy',
+      label: 'agy (ACP)',
+      ok: agyChannel.installed && !agyChannel.error,
+      detail: !agyChannel.installed
+        ? 'agy não está instalado'
+        : agyChannel.error
+          ? `falhou: ${agyChannel.error}`
+          : agyChannel.checked
+            ? `sessão aberta · ${agyCount} modelos (Gemini)`
+            : 'abrindo a primeira sessão…',
+    },
+    {
+      id: 'grok',
+      label: 'Grok (CLI)',
+      ok: grokChannel.installed && !grokChannel.error,
+      detail: !grokChannel.installed
+        ? 'CLI do Grok não está instalada'
+        : grokChannel.error
+          ? `falhou: ${grokChannel.error}`
+          : 'CLI instalada; use Testar para confirmar o login',
+    },
+  ];
+
+  return {
+    ok: channels.some((c) => c.ok),
+    routerId: router?.id ?? '',
+    routers: listRouters().map((r) => ({ id: r.id, name: r.name, host: hostOf(r.baseUrl) })),
+    channels,
+    models,
+    defaultModel: catalog.defaultModel,
+    familyDefaults: catalog.familyDefaults,
+    error: channels.some((c) => c.ok) ? undefined : 'nenhuma rota de IA disponível',
+  };
+}
+
+/** Modelo pedido que não existe mais no roteador cai no padrão da mesma família. */
+function resolveModelId(requested: string, catalog: Catalog): string {
+  const wanted = requested || catalog.defaultModel;
+  if (!wanted) return '';
+  if (channelOfModel(wanted) !== 'router') return wanted;
+  if (catalog.models.length === 0 || catalog.models.some((m) => m.id === wanted)) return wanted;
+  return catalog.familyDefaults[familyOfModel(wanted)] ?? wanted;
+}
+
+// -----------------------------------------------------------------------------
+// Prompt em lote e leitura da resposta
+// -----------------------------------------------------------------------------
+
+interface Unit {
+  model: string;
+  rep: AiDecisionRequestItem;
+  items: AiDecisionRequestItem[];
+}
+
+interface ParsedAnswer {
+  choice: string;
+  say: string;
+  persuaded?: number;
+}
+
+const FORMAT_RULES =
+  'Você participa de uma simulação e decide por conta própria, como o personagem descrito. Não use ferramentas, não peça esclarecimentos e não escreva nada fora do JSON pedido.';
+
+function sayInstruction(item: AiDecisionRequestItem): string {
+  if (item.scenario === 'debate' && item.kind === 'move') {
+    return 'Em "say", escreva o seu argumento sobre o tema em uma frase (até 28 palavras).';
+  }
+  if (item.kind === 'vote') return 'Em "say", diga em uma frase curta por que vota assim.';
+  if (item.kind === 'policy') return 'Em "say", diga em uma frase curta o que pretende com essa plataforma.';
+  return 'Em "say", dê o motivo em uma frase curta (até 16 palavras).';
+}
+
+function buildBatchPrompt(units: Unit[]): { system: string; user: string } {
+  const rep = units[0].rep;
+  const system = `${String(rep.systemPrompt ?? "").trim()}\n\n${FORMAT_RULES}`;
+  const blocks = units.map((unit, i) => {
+    const item = unit.rep;
+    const options = item.options.map((o) => `"${o.id}" = ${o.label}`).join(' | ');
+    const lines = [`### Situação ${i + 1}`, item.situation, `Opções: ${options}`, sayInstruction(item)];
+    if (item.askPersuaded) {
+      lines.push('Informe também "persuaded": de 0 a 10, o quanto o último argumento do outro abalou a sua posição.');
+    }
+    return lines.join('\n');
+  });
+  const example = units.some((u) => u.rep.askPersuaded)
+    ? '[{"n":1,"choice":"<id da opção>","say":"<frase em pt-BR>","persuaded":3}]'
+    : '[{"n":1,"choice":"<id da opção>","say":"<frase em pt-BR>"}]';
+  const intro =
+    units.length === 1
+      ? 'Decida a situação abaixo escolhendo UMA opção pelo id.'
+      : `Há ${units.length} situações independentes abaixo. Decida cada uma escolhendo UMA opção pelo id.`;
+  const user = [
+    intro,
+    '',
+    blocks.join('\n\n'),
+    '',
+    `Responda APENAS com um array JSON com ${units.length} objeto(s), na ordem das situações:`,
+    example,
+  ].join('\n');
+  return { system, user };
+}
+
+function matchChoice(raw: unknown, options: AiOption[]): string | null {
+  const text = String(raw ?? '').trim().toLowerCase();
+  if (!text) return null;
+  const exact = options.find((o) => o.id.toLowerCase() === text);
+  if (exact) return exact.id;
+  const byLabel = options.find((o) => o.label.toLowerCase() === text);
+  if (byLabel) return byLabel.id;
+  const contains = options.filter((o) => text.includes(o.id.toLowerCase()) || text.includes(o.label.toLowerCase()));
+  if (contains.length === 1) return contains[0].id;
+  // Jogada binária: aceita sinônimos comuns
+  if (options.some((o) => o.id === 'cooperate') && options.some((o) => o.id === 'defect')) {
+    if (/defect|trair|tomar|atacar|sonegar|vantagem/.test(text)) return 'defect';
+    if (/coop|dividir|tratado|dialog|contribu|justo/.test(text)) return 'cooperate';
+  }
+  return null;
+}
+
+function extractObjects(rawText: string): Array<Record<string, unknown>> {
+  const cleaned = rawText.replace(/```(?:json)?/gi, '').trim();
+  const start = cleaned.indexOf('[');
+  const end = cleaned.lastIndexOf(']');
+  if (start >= 0 && end > start) {
+    try {
+      const arr = JSON.parse(cleaned.slice(start, end + 1)) as unknown;
+      if (Array.isArray(arr)) {
+        return arr.filter((x): x is Record<string, unknown> => typeof x === 'object' && x !== null);
+      }
+    } catch {
+      // segue para a leitura objeto a objeto
+    }
+  }
+  const objects: Array<Record<string, unknown>> = [];
+  for (const match of cleaned.matchAll(/\{[^{}]*\}/g)) {
+    try {
+      const obj = JSON.parse(match[0]) as unknown;
+      if (typeof obj === 'object' && obj !== null) objects.push(obj as Record<string, unknown>);
+    } catch {
+      // objeto incompleto: ignora
+    }
+  }
+  return objects;
+}
+
+function parseBatchAnswer(rawText: string, units: Unit[]): Map<number, ParsedAnswer> {
+  const answers = new Map<number, ParsedAnswer>();
+  const objects = extractObjects(rawText);
+  objects.forEach((obj, position) => {
+    const n = Number(obj.n);
+    const index = Number.isInteger(n) && n >= 1 && n <= units.length ? n - 1 : position;
+    if (index >= units.length || answers.has(index)) return;
+    const choice = matchChoice(obj.choice ?? obj.action ?? obj.vote, units[index].rep.options);
+    if (!choice) return;
+    const persuadedRaw = Number(obj.persuaded);
+    answers.set(index, {
+      choice,
+      say: String(obj.say ?? obj.thought ?? '').trim().slice(0, 220),
+      persuaded: Number.isFinite(persuadedRaw) ? Math.max(0, Math.min(10, persuadedRaw)) : undefined,
+    });
+  });
+  return answers;
+}
+
+async function runLimited<T>(tasks: Array<() => Promise<T>>, limit: number): Promise<void> {
+  let next = 0;
+  const worker = async () => {
+    while (next < tasks.length) {
+      const current = next++;
+      await tasks[current]();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, tasks.length) }, worker));
+}
+
+async function decideItems(
+  items: AiDecisionRequestItem[],
+  catalog: Catalog,
+  fallbackModel: string,
+): Promise<{ results: AiDecisionResult[]; meta: AiBatchMeta }> {
+  const startedAt = Date.now();
+
+  // 1. Situações iguais para o mesmo personagem e modelo viram uma pergunta só
+  const units = new Map<string, Unit>();
+  for (const item of items) {
+    const model = resolveModelId(item.model || fallbackModel, catalog);
+    const key = `${model}|${item.speciesId}|${item.dedupKey}`;
+    const unit = units.get(key);
+    if (unit) unit.items.push(item);
+    else units.set(key, { model, rep: item, items: [item] });
+  }
+
+  // 2. Lotes por personagem e modelo
+  const groups = new Map<string, Unit[]>();
+  for (const unit of units.values()) {
+    const key = `${unit.model}|${unit.rep.speciesId}`;
+    const list = groups.get(key);
+    if (list) list.push(unit);
+    else groups.set(key, [unit]);
+  }
+
+  const results: AiDecisionResult[] = [];
+  const tasks: Record<'router' | 'agy' | 'grok', Array<() => Promise<void>>> = { router: [], agy: [], grok: [] };
+  let calls = 0;
+  let failed = 0;
+
+  const fail = (unit: Unit, reason: string) => {
+    failed += unit.items.length;
+    for (const item of unit.items) {
+      results.push({
+        requestId: item.requestId,
+        thought: `Sem resposta do modelo (${reason}); decidiu pela regra local.`,
+        model: unit.model || 'sem modelo',
+        usedFallback: true,
+        error: reason,
+      });
+    }
+  };
+
+  for (const list of groups.values()) {
+    for (let i = 0; i < list.length; i += CHUNK_SIZE) {
+      const chunk = list.slice(i, i + CHUNK_SIZE);
+      const model = chunk[0].model;
+      if (!model) {
+        for (const unit of chunk) fail(unit, 'nenhum modelo disponível');
+        continue;
+      }
+      tasks[channelOfModel(model)].push(async () => {
+        calls += 1;
+        const { system, user } = buildBatchPrompt(chunk);
+        let answers: Map<number, ParsedAnswer>;
+        try {
+          const raw = await askModel(model, catalog.router, {
+            system,
+            user,
+            temperature: chunk[0].rep.temperature ?? 0.4,
+            // Modelos que raciocinam gastam tokens antes do texto: o limite precisa de folga
+            maxTokens: 700 + 180 * chunk.length,
+            sessionKey: chunk[0].rep.speciesId,
+          });
+          answers = parseBatchAnswer(raw, chunk);
+          if (answers.size === 0) {
+            console.warn(`[colonia-zero] ${model} respondeu fora do formato: ${raw.replace(/\s+/g, ' ').slice(0, 400)}`);
+            throw new Error('resposta fora do formato');
+          }
+        } catch (err) {
+          const reason = errorText(err);
+          console.warn(`[colonia-zero] ${model} falhou em ${chunk.length} situação(ões): ${reason}`);
+          for (const unit of chunk) fail(unit, reason);
+          return;
+        }
+        chunk.forEach((unit, index) => {
+          const answer = answers.get(index);
+          if (!answer) {
+            console.warn(`[colonia-zero] ${model} deixou a situação ${index + 1} de ${chunk.length} sem resposta`);
+            fail(unit, 'resposta incompleta');
+            return;
+          }
+          const action =
+            answer.choice === 'cooperate' || answer.choice === 'defect' ? answer.choice : undefined;
+          for (const item of unit.items) {
+            results.push({
+              requestId: item.requestId,
+              choice: answer.choice,
+              action,
+              thought: answer.say || 'Decisão tomada.',
+              persuaded: answer.persuaded,
+              model,
+              usedFallback: false,
+            });
+          }
+        });
+      });
+    }
+  }
+
+  await Promise.all([
+    runLimited(tasks.router, PARALLEL.router),
+    runLimited(tasks.agy, PARALLEL.agy),
+    runLimited(tasks.grok, PARALLEL.grok),
+  ]);
+
+  return {
+    results,
+    meta: { situations: items.length, unique: units.size, calls, failed, ms: Date.now() - startedAt },
+  };
+}
+
+async function testModel(modelId: string, catalog: Catalog): Promise<AiTestResult> {
+  const model = resolveModelId(modelId, catalog);
+  const startedAt = Date.now();
+  try {
+    const raw = await askModel(model, catalog.router, {
+      system: `Você é um agente de teste de conexão.\n\n${FORMAT_RULES}`,
+      user: [
+        'Decida a situação abaixo escolhendo UMA opção pelo id.',
+        '',
+        '### Situação 1',
+        'Teste de conexão do simulador.',
+        'Opções: "ok" = Estou respondendo',
+        'Em "say", diga em até 10 palavras qual modelo você é.',
+        '',
+        'Responda APENAS com um array JSON com 1 objeto(s), na ordem das situações:',
+        '[{"n":1,"choice":"<id da opção>","say":"<frase em pt-BR>"}]',
+      ].join('\n'),
+      temperature: 0.2,
+      maxTokens: 700,
+      sessionKey: 'teste-de-conexao',
+    });
+    const objects = extractObjects(raw);
+    const say = String(objects[0]?.say ?? '').trim() || raw.trim().slice(0, 120);
+    return { ok: true, model, ms: Date.now() - startedAt, say: say.slice(0, 160) };
+  } catch (err) {
+    return { ok: false, model, ms: Date.now() - startedAt, error: errorText(err) };
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Roteiro narrado de uma run
+// -----------------------------------------------------------------------------
+
+const NARRATE_TIMEOUT_MS = 90_000;
+
+async function narrateRun(body: NarrationRequest, catalog: Catalog): Promise<NarrationResult> {
+  const startedAt = Date.now();
+  const requested = body.model || catalog.familyDefaults.claude || AI_FAMILY_DEFAULT_MODEL.claude;
+  const model = resolveModelId(requested, catalog);
+  const run = body.run;
+  if (!run || typeof run !== 'object' || !Array.isArray(run.groups) || !Array.isArray(run.series)) {
+    return { ok: false, model, ms: 0, error: 'resumo da run ausente ou incompleto' };
+  }
+  const style = isNarrationStyle(body.style) ? body.style : 'documentario';
+  const { system, user, spg } = buildNarrationPrompt(run, style, Number(body.secondsPerGeneration));
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const raw = await Promise.race([
+      askModel(model, catalog.router, {
+        system,
+        user,
+        temperature: style === 'empolgado' ? 0.8 : 0.6,
+        maxTokens: 2500,
+        sessionKey: 'roteiro-narrado',
+        timeoutMs: NARRATE_TIMEOUT_MS,
+        noThinking: true,
+      }),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('tempo esgotado (90 s)')), NARRATE_TIMEOUT_MS + 2000);
+      }),
+    ]);
+    try {
+      const script = parseNarrationScript(raw);
+      return { ok: true, model, ms: Date.now() - startedAt, script, secondsPerGeneration: spg };
+    } catch (err) {
+      console.warn(`[colonia-zero] roteiro de ${model} fora do formato: ${raw.replace(/\s+/g, ' ').slice(0, 400)}`);
+      throw err;
+    }
+  } catch (err) {
+    return { ok: false, model, ms: Date.now() - startedAt, secondsPerGeneration: spg, error: errorText(err) };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+// -----------------------------------------------------------------------------
+// Rotas HTTP
+// -----------------------------------------------------------------------------
+
+type Middlewares = {
+  use: (handler: (req: IncomingMessage, res: ServerResponse, next: () => void) => void) => void;
+};
+
+function attachMiddleware(middlewares: Middlewares) {
   middlewares.use(async (req, res, next) => {
     const url = req.url || '';
     if (!url.startsWith('/api/ai/')) {
       next();
       return;
     }
+    const query = new URL(url, 'http://localhost').searchParams;
 
-    const router = resolveRouterConfig();
+    try {
+      if (url.startsWith('/api/ai/status') && req.method === 'GET') {
+        const catalog = await loadCatalog(query.get('router') || undefined, true);
+        sendJson(res, 200, buildStatus(catalog));
+        return;
+      }
 
-    if (url.startsWith('/api/ai/status') && req.method === 'GET') {
-      const info = await fetchModels(router);
-      sendJson(res, 200, {
-        ok: info.ok,
-        routerName: router.routerName,
-        baseUrl: router.baseUrl ? new URL(router.baseUrl).host : '',
-        defaultModel: info.defaultModel,
-        models: info.models,
-        error: info.error,
-      });
-      return;
-    }
-
-    if (url.startsWith('/api/ai/decide') && req.method === 'POST') {
-      try {
+      if (url.startsWith('/api/ai/decide') && req.method === 'POST') {
         const body = await readJsonBody<{
           items?: AiDecisionRequestItem[];
           defaultModel?: string;
+          router?: string;
         }>(req);
-        const items = body.items || [];
+        const items = Array.isArray(body.items) ? body.items : [];
         if (items.length === 0) {
-          sendJson(res, 200, { results: [] });
+          sendJson(res, 200, { results: [], meta: { situations: 0, unique: 0, calls: 0, failed: 0, ms: 0 } });
           return;
         }
-        if (cachedModels.length === 0) {
-          await fetchModels(router);
-        }
-        const fallbackModel = body.defaultModel || cachedDefaultModel;
-
-        const groups = new Map<string, AiDecisionRequestItem[]>();
-        for (const item of items) {
-          const key = [
-            item.speciesId,
-            item.model || fallbackModel,
-            item.roundIndex,
-            item.myHistory.join(''),
-            item.partnerHistory.join(''),
-            item.scenario === 'economy-100' ? Math.round(item.myWealth / 50) : 'f',
-          ].join('|');
-          const arr = groups.get(key) || [];
-          arr.push(item);
-          groups.set(key, arr);
-        }
-
-        const uniqueReps = Array.from(groups.entries());
-        const results: Array<{
-          requestId: string;
-          action: 'cooperate' | 'defect';
-          thought: string;
-          model: string;
-          usedFallback: boolean;
-        }> = [];
-
-        const concurrency = 5;
-        let idx = 0;
-
-        async function worker() {
-          while (idx < uniqueReps.length) {
-            const current = idx++;
-            const [, groupItems] = uniqueReps[current];
-            const rep = groupItems[0];
-            const ans = await queryModelForItem(router, rep, fallbackModel);
-            for (const gi of groupItems) {
-              results.push({
-                requestId: gi.requestId,
-                action: ans.action,
-                thought: ans.thought,
-                model: ans.model,
-                usedFallback: ans.usedFallback,
-              });
-            }
-          }
-        }
-
-        await Promise.all(Array.from({ length: Math.min(concurrency, uniqueReps.length) }, () => worker()));
-        sendJson(res, 200, { results });
-      } catch (err) {
-        sendJson(res, 500, {
-          error: err instanceof Error ? err.message : 'Erro interno ao decidir ações IA',
-        });
+        const catalog = await loadCatalog(body.router, false);
+        sendJson(res, 200, await decideItems(items, catalog, body.defaultModel || catalog.defaultModel));
+        return;
       }
+
+      if (url.startsWith('/api/ai/narrate') && req.method === 'POST') {
+        const body = await readJsonBody<NarrationRequest>(req);
+        const catalog = await loadCatalog(body.router, false);
+        sendJson(res, 200, await narrateRun(body, catalog));
+        return;
+      }
+
+      if (url.startsWith('/api/ai/test') && req.method === 'POST') {
+        const body = await readJsonBody<{ model?: string; router?: string }>(req);
+        const catalog = await loadCatalog(body.router, false);
+        sendJson(res, 200, await testModel(body.model || catalog.defaultModel, catalog));
+        return;
+      }
+    } catch (err) {
+      sendJson(res, 500, { error: errorText(err) });
       return;
     }
 
@@ -374,12 +560,16 @@ function attachMiddleware(middlewares: { use: (handler: (req: IncomingMessage, r
 
 export function aiProxyPlugin(): Plugin {
   return {
-    name: 'colonia-zero-9router-proxy',
+    name: 'colonia-zero-ai-proxy',
     configureServer(server) {
+      agyChannel.configure(server.config.root);
       attachMiddleware(server.middlewares);
+      server.httpServer?.once('close', shutdownChannels);
     },
     configurePreviewServer(server) {
+      agyChannel.configure(server.config.root);
       attachMiddleware(server.middlewares);
+      server.httpServer?.once('close', shutdownChannels);
     },
   };
 }
