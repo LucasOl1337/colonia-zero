@@ -1,0 +1,10 @@
+[Unit]
+Description=Confere a main do Colonia Zero a cada 3 min e publica quando mudou
+
+[Timer]
+OnBootSec=4min
+OnUnitActiveSec=3min
+RandomizedDelaySec=20s
+
+[Install]
+WantedBy=timers.target
