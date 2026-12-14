@@ -57,6 +57,8 @@ fi
 ./node_modules/.bin/vite build
 ./node_modules/.bin/vite build --config vite.desktop.config.ts
 
+# tsc -b reescreve tsconfig.tsbuildinfo no build: ele não conta como mudança local
+git -C "$REPO" checkout -q -- tsconfig.tsbuildinfo 2>/dev/null || true
 versao="$(git -C "$REPO" describe --always --dirty 2>/dev/null || echo local)"
 NOVO="$(mktemp -d "$BASE.novo.XXXXXX" 2>/dev/null || { mkdir -p "$BASE"; mktemp -d "$BASE/novo.XXXXXX"; })"
 mkdir -p "$NOVO/server"
