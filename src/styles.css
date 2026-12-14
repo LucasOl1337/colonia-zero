@@ -1545,3 +1545,178 @@ kbd {
 .inspector-card.beside-log { left: 366px; }
 .cz-set-hint.is-ok { color: #047857; }
 .cz-set-hint.is-err { color: #b91c1c; }
+
+/* ---------------- Celular e tela de toque ---------------- */
+/* Arrastar na interface não pode virar "puxar para recarregar" do Chrome no Android */
+html,
+body {
+  overscroll-behavior: none;
+}
+.app-shell {
+  height: 100dvh;
+}
+button,
+select,
+input,
+label {
+  touch-action: manipulation;
+}
+.sidebar-body,
+.cz-eventlog-list {
+  overscroll-behavior: contain;
+}
+
+.gl-lost {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 30;
+  width: min(340px, calc(100% - 28px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.96);
+  box-shadow: var(--shadow-hud);
+  font-size: 13px;
+  color: var(--text-muted);
+  text-align: center;
+}
+.gl-lost strong { color: var(--text-main); font-size: 14px; }
+.gl-lost button {
+  align-self: center;
+  height: 38px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+
+/* Dedo precisa de alvo maior que o mouse */
+@media (pointer: coarse) {
+  .dock-btn { width: 40px; height: 40px; }
+  .dock-play-btn { height: 40px; }
+  .speed-btn,
+  .cam-btn { height: 36px; padding: 0 10px; }
+  .hud-icon-btn { width: 40px; height: 40px; }
+  .mini-chip { height: 32px; padding: 0 10px; font-size: 12px; }
+  .icon-ghost-btn { min-width: 36px; min-height: 36px; padding: 6px 9px; }
+  .sidebar-tabs button { height: 44px; }
+}
+
+/* Celular em pé */
+@media (max-width: 760px) {
+  .hud-desktop-only { display: none !important; }
+
+  /* Linha 1: cenário + geração; linha 2: botões; o "Lab" fecha a linha 2 */
+  .hud-top-left {
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    max-width: none;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .hud-top-left .brand-pill { display: none; }
+  .scenario-pill { flex: 1 1 55%; min-width: 0; max-width: none; }
+  .gen-badge { flex: 0 0 auto; }
+  .hud-menu { position: fixed; top: 106px; left: 10px; right: 10px; min-width: 0; }
+
+  .sidebar-reopen-btn {
+    top: 56px;
+    right: 10px;
+    bottom: auto;
+    height: 40px;
+    z-index: 11;
+  }
+
+  /* Gráfico embaixo do cabeçalho, largura toda, começa recolhido */
+  .hud-top-right {
+    top: 104px;
+    left: 10px;
+    right: 10px;
+    align-items: stretch;
+  }
+  .hud-top-right .chart-card,
+  .hud-top-right .timeline-card { width: auto; }
+  .chart-svg-wrap { height: 72px; }
+
+  .hud-closeup-anchor { top: 104px; left: 10px; right: 10px; max-width: none; }
+  .closeup-card { min-width: 0; }
+  .cz-eventlog { top: 104px; left: 10px; right: 10px; width: auto; max-height: 55%; }
+
+  /* Controles: duas linhas coladas no rodapé visível, acima da barra do Android */
+  .hud-dock {
+    left: 8px;
+    right: 8px;
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    transform: none;
+    max-width: none;
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 6px;
+    border-radius: 22px;
+    padding: 6px 8px;
+  }
+  .hud-dock .speed-group { order: 2; flex: 1 1 100%; justify-content: space-between; }
+  .hud-dock .speed-btn { flex: 1 1 0; justify-content: center; }
+
+  .inspector-card,
+  .inspector-card.beside-log { left: 10px; right: 10px; width: auto; bottom: calc(118px + env(safe-area-inset-bottom)); }
+  .event-banner { bottom: calc(118px + env(safe-area-inset-bottom)); max-width: calc(100% - 20px); }
+  .fastrun-bar,
+  .ai-wait-pill { min-width: 0; width: calc(100% - 20px); bottom: calc(118px + env(safe-area-inset-bottom)); }
+  .ai-wait-pill { white-space: normal; }
+
+  /* Laboratório vira gaveta por cima da ilha, com botão de fechar grande */
+  .lab-sidebar {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: min(100vw, 420px);
+    height: 100dvh;
+    z-index: 60;
+    box-shadow: -18px 0 40px rgba(15, 23, 42, 0.25);
+  }
+  .lab-sidebar .sidebar-footer { padding-bottom: calc(10px + env(safe-area-inset-bottom)); }
+}
+
+.crash-screen {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+  color: var(--text-main);
+  font-size: 14px;
+}
+.crash-screen span { color: var(--text-muted); max-width: 420px; overflow-wrap: anywhere; }
+.crash-screen button {
+  height: 40px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+
+/* Celular deitado: laboratório também vira gaveta, para não espremer a ilha */
+@media (max-height: 500px) and (min-width: 761px) {
+  .lab-sidebar {
+    position: fixed;
+    inset: 0 0 0 auto;
+    width: 380px;
+    height: 100dvh;
+    z-index: 60;
+    box-shadow: -18px 0 40px rgba(15, 23, 42, 0.25);
+  }
+  .hud-dock { bottom: 8px; }
+}

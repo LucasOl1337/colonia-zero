@@ -13,7 +13,13 @@
     />
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div style="position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;font:600 15px system-ui,sans-serif;color:#0f3b57;background:#8cc9fb">
+        <div style="width:34px;height:34px;border-radius:50%;border:4px solid rgba(15,59,87,.25);border-top-color:#0f766e;animation:czboot 0.9s linear infinite"></div>
+        Carregando a ilha…
+      </div>
+      <style>@keyframes czboot{to{transform:rotate(360deg)}}</style>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

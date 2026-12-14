@@ -68,14 +68,27 @@ export function sanitizeSettings(raw: unknown): GameSettings {
   return out;
 }
 
+/** Celular ou tablet (tela de toque): começa com gráfico médio para não estourar a memória de vídeo. */
+export function isTouchDevice(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function deviceDefaults(): GameSettings {
+  return { ...DEFAULT_SETTINGS, quality: isTouchDevice() ? 'media' : DEFAULT_SETTINGS.quality };
+}
+
 export function loadSettings(): GameSettings {
   const st = storage();
-  if (!st) return { ...DEFAULT_SETTINGS };
+  if (!st) return deviceDefaults();
   try {
     const raw = st.getItem(KEY);
-    return sanitizeSettings(raw ? JSON.parse(raw) : null);
+    return raw ? sanitizeSettings(JSON.parse(raw)) : deviceDefaults();
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    return deviceDefaults();
   }
 }
 

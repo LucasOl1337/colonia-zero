@@ -176,6 +176,8 @@ export class World3DController {
   public onSelectAgent?: (agentId: number | null) => void;
   /** A câmera saiu sozinha de um modo (arrasto na órbita, agente seguido que morreu). */
   public onCameraModeChange?: (mode: CameraMode) => void;
+  /** O navegador derrubou o WebGL (pouca memória no celular) ou devolveu. */
+  public onContextChange?: (lost: boolean) => void;
   public onCalloutsUpdate?: (callouts: FloatingCallout[], closeup: CloseupHudData | null) => void;
 
   constructor(container: HTMLElement) {
@@ -269,6 +271,10 @@ export class World3DController {
     this.convictionRings = this.factory.createConvictionRings(MAX_CONVICTION_RINGS);
     this.scene.add(this.convictionRings);
 
+    // Celular com pouca memória pode derrubar o WebGL: avisa a interface e refaz o reflexo ao voltar
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.handleContextRestored);
+
     // Click picking
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
@@ -291,6 +297,22 @@ export class World3DController {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
   }
+
+  private handleContextLost = (e: Event): void => {
+    e.preventDefault();
+    this.onContextChange?.(true);
+  };
+
+  private handleContextRestored = (): void => {
+    try {
+      this.envRT.dispose();
+      this.envRT = this.pmrem.fromScene(new RoomEnvironment(), 0.04);
+      this.scene.environment = this.envRT.texture;
+    } catch {
+      // sem reflexo de estúdio: a cena continua com as luzes
+    }
+    this.onContextChange?.(false);
+  };
 
   private handlePointerDown = (e: PointerEvent): void => {
     this.pointerDownPos = { x: e.clientX, y: e.clientY };
@@ -1202,6 +1224,8 @@ export class World3DController {
     this.resizeObserver.disconnect();
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.clearCreatures();
     for (const p of this.burstParticles) {
       (p.mesh.material as THREE.Material).dispose();

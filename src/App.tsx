@@ -143,6 +143,15 @@ const EVENT_ICON: Record<WorldEvent['kind'], string> = {
   policy: '📜',
 };
 
+/** Tela de celular (em pé ou deitado) ou janela bem pequena. */
+function isCompactScreen(): boolean {
+  try {
+    return typeof window !== 'undefined' && window.matchMedia('(max-width: 760px), (max-height: 500px)').matches;
+  } catch {
+    return false;
+  }
+}
+
 export function App() {
   const [boot] = useState<SimConfig>(initialConfig);
   const [simName, setSimName] = useState(boot.name);
@@ -176,9 +185,11 @@ export function App() {
   const [speed, setSpeed] = useState<SpeedOption>(() => loadSettings().startSpeed);
   const [cameraMode, setCameraMode] = useState<CameraMode>('overview');
   const [activeTab, setActiveTab] = useState<SidebarTab>('species');
-  const [panelOpen, setPanelOpen] = useState(true);
+  // Celular em pé: painel e gráfico começam fechados para a ilha e os controles ficarem à vista
+  const [panelOpen, setPanelOpen] = useState(() => !isCompactScreen());
   const [cleanMode, setCleanMode] = useState(false);
-  const [chartCollapsed, setChartCollapsed] = useState(false);
+  const [chartCollapsed, setChartCollapsed] = useState(() => isCompactScreen());
+  const [glLost, setGlLost] = useState(false);
   const [showCloseupBoard, setShowCloseupBoard] = useState(false);
 
   const [generation, setGeneration] = useState(0);
@@ -394,6 +405,7 @@ export function App() {
         setCloseupData(nextCloseup);
       };
       world.onCameraModeChange = (mode) => setCameraMode(mode);
+      world.onContextChange = (lost) => setGlLost(lost);
       world.setQuality(settingsRef.current.quality);
 
       world.configureWorld(rulesRef.current.foodSpots, rulesRef.current.scenario, speciesRef.current, rulesRef.current.vocab);
@@ -1226,6 +1238,16 @@ export function App() {
           </div>
         )}
 
+        {glLost && (
+          <div className="gl-lost" role="alert">
+            <strong>A ilha 3D foi pausada pelo navegador</strong>
+            <span>O celular ficou sem memória de vídeo. Ela volta sozinha; se não voltar, recarregue (a simulação recomeça).</span>
+            <button type="button" onClick={() => window.location.reload()}>
+              Recarregar
+            </button>
+          </div>
+        )}
+
         <div className="callouts-layer" aria-hidden="true">
           {callouts.map((c) => (
             <div key={c.id} className={`floating-callout tone-${c.tone}`} style={{ left: `${c.x}px`, top: `${c.y}px` }}>
@@ -1311,12 +1333,12 @@ export function App() {
             <button type="button" className="hud-icon-btn" onClick={() => setSettingsOpen(true)} title="Configurações">
               <Settings size={15} />
             </button>
-            <button type="button" className="hud-icon-btn" onClick={() => setHelpOpen(true)} title="Atalhos do teclado (?)">
+            <button type="button" className="hud-icon-btn hud-desktop-only" onClick={() => setHelpOpen(true)} title="Atalhos do teclado (?)">
               <Keyboard size={15} />
             </button>
             <button
               type="button"
-              className={`hud-icon-btn ${videoOpen ? 'active' : ''}`}
+              className={`hud-icon-btn hud-desktop-only ${videoOpen ? 'active' : ''}`}
               onClick={() => handleMakeVideo()}
               title="Estúdio de vídeo (YouTube)"
             >
