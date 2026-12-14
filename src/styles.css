@@ -1720,3 +1720,108 @@ label {
   }
   .hud-dock { bottom: 8px; }
 }
+
+/* ===== Celular: alvos de 44 px e laboratório como folha de baixo (dez/2026) ===== */
+.sidebar-close-x,
+.sidebar-close-label { display: none; }
+
+@media (pointer: coarse) {
+  .dock-btn { width: 44px; height: 44px; }
+  .dock-play-btn { height: 44px; padding: 0 16px; }
+  .speed-btn,
+  .cam-btn { height: 44px; min-width: 44px; padding: 0 10px; justify-content: center; }
+  .hud-icon-btn { width: 44px; height: 44px; }
+  .scenario-pill,
+  .gen-badge { height: 44px; }
+  .sidebar-reopen-btn { height: 44px; }
+  .mini-chip { height: 44px; min-width: 44px; padding: 0 12px; font-size: 13px; border-radius: 10px; }
+  .icon-ghost-btn { min-width: 44px; min-height: 44px; display: inline-grid; place-items: center; }
+  .sidebar-tabs button { height: 48px; }
+  .species-toggle { min-height: 44px; }
+  .species-toggle input[type='checkbox'] { width: 22px; height: 22px; }
+  .btn-apply-reset { height: 48px; }
+  .cz-stepper button { min-height: 44px; }
+  .cz-footer button { min-height: 44px; }
+  .cz-close { min-width: 44px; min-height: 44px; }
+}
+
+@media (max-width: 760px) {
+  /* Controles: botões de 44 px numa barra de duas linhas sempre à vista */
+  .hud-dock { gap: 4px; padding: 6px; }
+  .hud-dock .dock-btn { flex: 0 0 44px; }
+
+  /* Linha de cima do celular: cenário + geração; embaixo, ícones e "Lab" */
+  .sidebar-reopen-btn { top: 60px; }
+  .hud-top-right { top: 112px; }
+  .hud-closeup-anchor,
+  .cz-eventlog { top: 112px; }
+
+  /* Laboratório: folha que sobe de baixo, para em cima da barra de controles */
+  .lab-sidebar {
+    position: fixed;
+    inset: auto 0 calc(var(--dock-h, 112px) + env(safe-area-inset-bottom)) 0;
+    width: 100%;
+    height: auto;
+    max-height: calc(100dvh - var(--dock-h, 112px) - 64px - env(safe-area-inset-bottom));
+    border-left: none;
+    border-radius: 18px 18px 0 0;
+    box-shadow: 0 -16px 40px rgba(15, 23, 42, 0.28);
+    z-index: 30;
+    animation: cz-sheet-in 0.18s ease-out;
+  }
+  .lab-sidebar .sidebar-header { border-radius: 18px 18px 0 0; padding: 8px 10px 8px 14px; align-items: center; }
+  .lab-sidebar .sidebar-sub { display: none; }
+  .lab-sidebar .sidebar-body { min-height: 0; }
+  .lab-sidebar .sidebar-footer { padding-bottom: 10px; }
+  .sidebar-close-btn {
+    display: inline-flex !important;
+    align-items: center;
+    gap: 4px;
+    height: 44px;
+    padding: 0 14px !important;
+    border-radius: 999px !important;
+    background: #f1f5f9 !important;
+    color: var(--text-main) !important;
+    font-size: 14px !important;
+    font-weight: 700;
+  }
+  .sidebar-close-chevron { display: none; }
+  .sidebar-close-x,
+  .sidebar-close-label { display: inline; }
+  /* Painéis da ilha que ficariam atrás da folha somem enquanto ela está aberta */
+  .app-shell:has(.lab-sidebar) .hud-top-right,
+  .app-shell:has(.lab-sidebar) .inspector-card,
+  .app-shell:has(.lab-sidebar) .sidebar-reopen-btn,
+  .app-shell:has(.lab-sidebar) .hud-top-left .hud-icon-btn,
+  .app-shell:has(.lab-sidebar) .hud-menu-wrap { display: none; }
+}
+
+@media (max-height: 500px) and (min-width: 761px) {
+  .lab-sidebar { z-index: 30; }
+  .sidebar-close-btn { display: inline-flex !important; align-items: center; gap: 4px; height: 44px; padding: 0 14px !important; background: #f1f5f9 !important; font-weight: 700; border-radius: 999px !important; }
+  .sidebar-close-chevron { display: none; }
+  .sidebar-close-x,
+  .sidebar-close-label { display: inline; }
+}
+
+@keyframes cz-sheet-in {
+  from { transform: translateY(24px); opacity: 0.6; }
+  to { transform: none; opacity: 1; }
+}
+
+/* Celular estreito (360 px): dock em duas linhas fixas, sem botão sozinho */
+@media (max-width: 760px) {
+  .hud-dock { display: grid; grid-template-columns: auto repeat(5, minmax(0, 1fr)); justify-items: stretch; align-items: center; column-gap: 4px; }
+  .hud-dock .dock-btn { width: auto; flex: none; min-width: 0; }
+  .hud-dock .dock-btn-n { padding: 0 4px; }
+  .hud-dock .dock-play-btn { padding: 0 12px; }
+  .hud-dock .speed-group { grid-column: 1 / -1; }
+  .hud-dock .cam-group,
+  .hud-dock .dock-inject,
+  .hud-dock .dock-divider { display: none; }
+}
+@media (max-width: 380px) {
+  .hud-dock .dock-play-btn span { display: none; }
+  .hud-dock .dock-play-btn { justify-content: center; min-width: 56px; }
+  .species-actions { gap: 3px; }
+}

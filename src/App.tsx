@@ -26,6 +26,7 @@ import {
   SlidersHorizontal,
   StepForward,
   Users,
+  X,
   Zap,
 } from 'lucide-react';
 import { AiTab } from './components/AiTab';
@@ -215,6 +216,26 @@ export function App() {
   const [narrationNote, setNarrationNote] = useState<string | undefined>(undefined);
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const dockRef = useRef<HTMLDivElement | null>(null);
+
+  // Altura real da barra de controles: no celular a folha do laboratório para logo acima dela
+  useEffect(() => {
+    const dock = dockRef.current;
+    if (!dock || typeof ResizeObserver === 'undefined') return;
+    const apply = () => {
+      const r = dock.getBoundingClientRect();
+      const fromBottom = r.height > 0 ? Math.max(0, window.innerHeight - r.top + 8) : 0;
+      document.documentElement.style.setProperty('--dock-h', `${Math.round(fromBottom)}px`);
+    };
+    apply();
+    const ro = new ResizeObserver(apply);
+    ro.observe(dock);
+    window.addEventListener('resize', apply);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', apply);
+    };
+  });
   const worldRef = useRef<World3DController | null>(null);
   const [bootSeed] = useState(() => boot.rules.seed ?? Math.floor(Math.random() * 0xffffffff));
   const [bootEngine] = useState(() => new SimulationEngine({ ...boot.rules, seed: bootSeed }, boot.species));
@@ -1454,7 +1475,7 @@ export function App() {
         )}
 
         {!cleanMode && (
-          <div className="hud-dock">
+          <div className="hud-dock" ref={dockRef}>
             <button
               type="button"
               className={`dock-play-btn ${isPlaying ? 'is-playing' : ''}`}
@@ -1684,8 +1705,10 @@ export function App() {
               <div className="sidebar-title">{activePreset?.badge || scenarioInfo?.label || 'Laboratório'}</div>
               <div className="sidebar-sub">{activePreset?.tagline || simName}</div>
             </div>
-            <button type="button" className="icon-ghost-btn" onClick={() => setPanelOpen(false)} title="Recolher painel">
-              <ChevronRight size={16} />
+            <button type="button" className="icon-ghost-btn sidebar-close-btn" onClick={() => setPanelOpen(false)} title="Recolher painel">
+              <ChevronRight size={16} className="sidebar-close-chevron" />
+              <X size={18} className="sidebar-close-x" />
+              <span className="sidebar-close-label">Fechar</span>
             </button>
           </div>
 
