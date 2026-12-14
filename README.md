@@ -20,14 +20,14 @@ Ao abrir, o **menu de configuração** (tecla `M` reabre) deixa escolher um cen�
 | **Debate** (`debate`) | Bancadas argumentam (dados × ataque); convicção, câmaras de eco, conversões e consenso | adeptos |
 | **Política** (`politics`) | Economia + governo: democracia, oligarquia, sorteio, tecnocracia, autocracia (com golpes) ou anarquia; partidos com plataforma (imposto, redistribuição, favoritismo, fiscalização) | riqueza, Gini, aprovação |
 
-**30 cenários prontos**, por categoria:
+**37 cenários prontos**, por categoria (cada um com descrição, duração e semente editáveis):
 
-- **Cooperação:** Mundos 1–4 (invasão briguenta, memória e olho por olho, erro e perdão, 1.000 gerações), Pavlov vs. Hawk-Dove, Tragédia dos Comuns.
-- **Economia:** R$ 100 · troca de riqueza, Renda Básica nas Urnas.
-- **Domínio:** Impérios e Federações, A Horda Invasora, Guerra Fria, Davi contra Golias.
+- **Cooperação:** Mundos 1–4 (invasão briguenta, memória e olho por olho, erro e perdão, 1.000 gerações), Pavlov vs. Hawk-Dove, Torneio do Dilema (7 estratégias, estilo Axelrod), Falcão e Pomba, Epidemia · Confiança na Quarentena, Tragédia dos Comuns.
+- **Economia:** R$ 100 · troca de riqueza, Renda Básica nas Urnas, Imposto e Redistribuição, Bens Públicos com Punição.
+- **Domínio:** Impérios e Federações, A Horda Invasora, Guerra Fria, Davi contra Golias, Migração · Fronteiras e Acolhida.
 - **Debate:** Regular a IA?, Câmara Polarizada, Fake News vs. Checagem, Câmara de Eco.
 - **Política:** Democracia dos Partidos, O Trono e o Golpe, Revolução sem Fim, Oligarquia dos Ricos, Tecnocracia vs. Populismo, Sorteio de Atenas, Tribos e Impostos.
-- **IA ao vivo:** Guerra das IAs, Tribuna das IAs, Eleição das IAs, Arena, Duelo de Modelos, IAs com Personas (celular na escola), IAs no Trono.
+- **IA ao vivo:** Guerra das IAs, Tribuna das IAs, Eleição das IAs, Arena, Duelo de Modelos, IAs com Personas (celular na escola), IAs no Trono, Arena de IA Política (GPT vs Claude vs Gemini).
 
 Qualquer grupo pode ser **agente de IA**: o modelo recebe a situação escrita pelo motor (com o vocabulário do cenário) e escolhe a jogada, o voto ou a plataforma de governo, com uma fala curta que aparece na arena.
 
@@ -52,14 +52,38 @@ Endpoints: `GET /api/ai/status`, `POST /api/ai/decide`, `POST /api/ai/test`, `PO
 - O **Lote** roda até 200 mundos com as mesmas regras e mostra o resultado do tipo de cenário: % de domínio e quando acontece (território), consenso e conversões (debate), tempo no poder e golpes (política), Gini e topo 10% (economia). Exporta JSON e CSV.
 - O **Estúdio de vídeo** grava a cena 3D com overlay próprio (título, contador, legenda, mini gráfico, faixas de eventos e legendas das falas de IA) em 16:9 ou Shorts 9:16, com diretor de câmera automático. O arquivo pode ser baixado ou salvo em `~/Videos/Colonia Zero/` (convertido para MP4 com ffmpeg quando gravado em WebM).
 
-## Como rodar
+## App de PC (Linux)
+
+```bash
+pnpm install
+pnpm instalar:pc          # testes + build + instala "Colônia Zero" no menu de apps
+desktop/instalar-linux.sh --voltar   # volta para a versão instalada antes
+```
+
+Abre numa janela própria (Electron do sistema, `electron43`), sem navegador e sem terminal. O servidor local (build de produção + IA + vídeos) roda dentro do app e fecha junto com a janela, inclusive o `agy`. Fica em `~/.local/share/colonia-zero/app` (versão anterior em `app.anterior`), com atalho em `~/.local/share/applications/colonia-zero.desktop` e log em `~/.local/state/colonia-zero/app.log`. Configurações e histórico ficam em `~/.config/colonia-zero`; prints em `~/Pictures/Colonia Zero`, estados salvos e exportações em `~/Documents/Colonia Zero`.
+
+## Controles
+
+| Tecla | Ação |
+| --- | --- |
+| `Espaço` | rodar / pausar |
+| `→` / `Shift+→` | avançar 1 / avançar N gerações (N nas configurações) |
+| `1`…`6`, `+`/`−` | velocidade 0,5× · 1× · 2× · 5× · 20× · Máx |
+| `R` | reiniciar (com semente fixa, repete a mesma história) |
+| `M` | menu de cenários |
+| `C`, `T`, `O`, `I`, `F` | trocar câmera, vista de cima, órbita, ilha (livre), seguir o agente clicado |
+| `E`, `B`, `P`, `H` | log de eventos, laboratório, print, modo gravação limpo |
+| `F5` / `F9`, `Ctrl+S` / `Ctrl+O` | salvar / carregar estado (rápido ou arquivo) |
+| `?` | todos os atalhos |
+
+O botão ⚡ roda em **lote rápido** até a duração do cenário sem desenhar a cena. O estado salvo inclui o gerador aleatório: carregar continua exatamente igual a não ter parado. Configurações (qualidade gráfica, som, velocidade inicial, N, pausa no fim, modo **IA rápida**) ficam salvas. No modo IA rápida todos os grupos de IA usam um modelo rápido (padrão `cx/gpt-6-luna`, com botão de teste); respostas iguais ficam em cache no servidor enquanto o app está aberto.
+
+## Como rodar em desenvolvimento
 
 ```bash
 pnpm install
 pnpm dev        # http://127.0.0.1:5178
 ```
-
-Atalhos: `Espaço` play/pausa · `→` avança 1 passo · `R` reinicia · `H` modo limpo · `M` menu de configuração.
 
 ```bash
 pnpm test
