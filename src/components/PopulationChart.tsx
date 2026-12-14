@@ -1,4 +1,5 @@
 import React from 'react';
+import { mainMetric, scenarioIndicators } from '../engine/metrics';
 import type { GenerationSnapshot, ScenarioId, SpeciesConfig } from '../engine/types';
 
 interface PopulationChartProps {
@@ -17,8 +18,10 @@ export const PopulationChart: React.FC<PopulationChartProps> = ({
   onToggleCollapse,
 }) => {
   const latest = history[history.length - 1];
+  const metric = mainMetric(scenario);
+  const valueOf = (snap: GenerationSnapshot, id: string) => snap[metric.key]?.[id] || 0;
   const visibleSpecies = species.filter(
-    (s) => s.enabled || (latest && (latest.counts[s.id] || 0) > 0),
+    (s) => s.enabled || (latest && ((latest.counts[s.id] || 0) > 0 || valueOf(latest, s.id) > 0)),
   );
 
   const width = 312;
@@ -36,11 +39,7 @@ export const PopulationChart: React.FC<PopulationChartProps> = ({
 
   const maxTotal = Math.max(
     10,
-    ...samples.map((s) =>
-      scenario === 'economy-100'
-        ? Object.values(s.wealthBySpecies).reduce((a, b) => a + b, 0)
-        : s.totalAlive,
-    ),
+    ...samples.map((s) => visibleSpecies.reduce((acc, sp) => acc + valueOf(s, sp.id), 0)),
   );
 
   const xFor = (idx: number) =>
@@ -54,10 +53,7 @@ export const PopulationChart: React.FC<PopulationChartProps> = ({
       const topPoints: Array<[number, number]> = [];
       const bottomPoints: Array<[number, number]> = [];
       for (let i = 0; i < samples.length; i++) {
-        const val =
-          scenario === 'economy-100'
-            ? samples[i].wealthBySpecies[sp.id] || 0
-            : samples[i].counts[sp.id] || 0;
+        const val = valueOf(samples[i], sp.id);
         const b0 = runningBottom[i];
         const b1 = b0 + val;
         runningBottom[i] = b1;
@@ -79,24 +75,30 @@ export const PopulationChart: React.FC<PopulationChartProps> = ({
     }
   }
 
-  // Gini sparkline for Economy mode
+  // Linha secundária 0–1: Gini (economia), aprovação (política), convicção (debate)
+  const lineOf = (s: GenerationSnapshot): number | null =>
+    scenario === 'economy-100'
+      ? s.gini
+      : scenario === 'politics'
+        ? (s.government?.approval ?? null)
+        : scenario === 'debate'
+          ? s.avgConviction
+          : null;
+  const lineLabel = scenario === 'economy-100' ? 'Gini' : scenario === 'politics' ? 'aprovação' : scenario === 'debate' ? 'convicção' : '';
   const giniPath =
-    scenario === 'economy-100' && samples.length >= 2
+    lineLabel && samples.length >= 2
       ? `M ${samples
-          .map((s, i) => `${xFor(i).toFixed(1)},${(height - s.gini * (height - 12) - 4).toFixed(1)}`)
+          .map((s, i) => `${xFor(i).toFixed(1)},${(height - (lineOf(s) ?? 0) * (height - 12) - 4).toFixed(1)}`)
           .join(' L ')}`
       : '';
+  const indicators = scenarioIndicators(latest, scenario);
 
   return (
     <div className="hud-card chart-card">
       <div className="chart-header">
         <div className="chart-legend">
           {visibleSpecies.map((sp) => {
-            const val = latest
-              ? scenario === 'economy-100'
-                ? `R$${Math.round(latest.wealthBySpecies[sp.id] || 0)}`
-                : String(latest.counts[sp.id] || 0)
-              : '0';
+            const val = latest ? metric.format(valueOf(latest, sp.id)) : '0';
             return (
               <span key={sp.id} className="legend-pill">
                 <span className="legend-dot" style={{ backgroundColor: sp.color }} />
@@ -152,38 +154,15 @@ export const PopulationChart: React.FC<PopulationChartProps> = ({
           </div>
 
           <div className="chart-footer-metrics">
-            {scenario === 'economy-100' ? (
-              <>
-                <span>
-                  Gini: <strong>{latest ? latest.gini.toFixed(2) : '0.00'}</strong>
-                </span>
-                <span>
-                  Top 10% detém:{' '}
-                  <strong>{latest ? `${(latest.top10Share * 100).toFixed(0)}%` : '10%'}</strong>
-                </span>
-                <span>
-                  Mediana: <strong>R${latest ? Math.round(latest.medianWealth) : 100}</strong>
-                </span>
-              </>
-            ) : (
-              <>
-                <span>
-                  Vivos: <strong>{latest?.totalAlive ?? 0}</strong>
-                </span>
-                <span>
-                  Coop: <strong>{latest?.cooperations ?? 0}</strong>
-                </span>
-                <span>
-                  Brigas: <strong>{latest?.fights ?? 0}</strong>
-                </span>
-                <span>
-                  Erros/Perdões:{' '}
-                  <strong>
-                    {latest?.mistakes ?? 0}/{latest?.forgives ?? 0}
-                  </strong>
-                </span>
-              </>
-            )}
+            <span className="chart-metric-name">
+              {metric.label}
+              {lineLabel ? ` · linha: ${lineLabel}` : ''}
+            </span>
+            {indicators.map((it) => (
+              <span key={it.label}>
+                {it.label}: <strong>{it.value}</strong>
+              </span>
+            ))}
           </div>
         </>
       )}

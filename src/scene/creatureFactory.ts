@@ -8,6 +8,8 @@ export interface CreatureVisual {
   leftFoot: THREE.Mesh;
   rightFoot: THREE.Mesh;
   haloOrRing?: THREE.Object3D;
+  /** Bochechas e acessório da espécie; trocado inteiro quando o agente muda de grupo. */
+  accessoryGroup: THREE.Group;
   selectionRing: THREE.Mesh;
   speciesId: string;
   agentId: number;
@@ -28,6 +30,13 @@ export class CreatureFactory {
   private ringGeo: THREE.TorusGeometry;
   private crownGeo: THREE.CylinderGeometry;
   private selectionGeo: THREE.RingGeometry;
+  private lensGeo: THREE.TorusGeometry;
+  private bridgeGeo: THREE.BoxGeometry;
+  private leaderBandGeo: THREE.CylinderGeometry;
+  private leaderSpikeGeo: THREE.ConeGeometry;
+  private leaderGemGeo: THREE.SphereGeometry;
+  private leaderGlowGeo: THREE.TorusGeometry;
+  private convictionGeo: THREE.RingGeometry;
 
   private eyeWhiteMat: THREE.MeshPhysicalMaterial;
   private pupilMat: THREE.MeshStandardMaterial;
@@ -37,6 +46,9 @@ export class CreatureFactory {
   private goldMat: THREE.MeshStandardMaterial;
   private neuralMat: THREE.MeshStandardMaterial;
   private selectionMat: THREE.MeshBasicMaterial;
+  private leaderGemMat: THREE.MeshStandardMaterial;
+  private leaderGlowMat: THREE.MeshBasicMaterial;
+  private convictionMat: THREE.MeshBasicMaterial;
   private bodyMatCache = new Map<string, THREE.MeshPhysicalMaterial>();
   private textures: TextureBundle;
 
@@ -57,6 +69,15 @@ export class CreatureFactory {
     this.crownGeo = new THREE.CylinderGeometry(0.19, 0.14, 0.16, 6, 1, false);
     this.selectionGeo = new THREE.RingGeometry(0.39, 0.49, 28);
     this.selectionGeo.rotateX(-Math.PI / 2);
+    this.lensGeo = new THREE.TorusGeometry(0.095, 0.018, 8, 18);
+    this.bridgeGeo = new THREE.BoxGeometry(0.06, 0.02, 0.02);
+    this.leaderBandGeo = new THREE.CylinderGeometry(0.2, 0.17, 0.12, 20, 1, true);
+    this.leaderSpikeGeo = new THREE.ConeGeometry(0.045, 0.13, 6);
+    this.leaderGemGeo = new THREE.SphereGeometry(0.035, 10, 8);
+    this.leaderGlowGeo = new THREE.TorusGeometry(0.3, 0.022, 8, 36);
+    this.leaderGlowGeo.rotateX(Math.PI / 2);
+    this.convictionGeo = new THREE.RingGeometry(0.4, 0.47, 32);
+    this.convictionGeo.rotateX(-Math.PI / 2);
 
     this.eyeWhiteMat = new THREE.MeshPhysicalMaterial({
       color: 0xffffff,
@@ -99,6 +120,27 @@ export class CreatureFactory {
       color: 0xffffff,
       transparent: true,
       opacity: 0.92,
+      side: THREE.DoubleSide,
+    });
+    this.leaderGemMat = new THREE.MeshStandardMaterial({
+      color: 0xe11d48,
+      emissive: 0x9f1239,
+      emissiveIntensity: 0.5,
+      roughness: 0.15,
+      metalness: 0.3,
+    });
+    this.leaderGlowMat = new THREE.MeshBasicMaterial({
+      color: 0xffe08a,
+      transparent: true,
+      opacity: 0.75,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+    this.convictionMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.8,
+      depthWrite: false,
       side: THREE.DoubleSide,
     });
   }
@@ -174,17 +216,9 @@ export class CreatureFactory {
       bodyMesh.add(eyeGroup);
     }
 
-    // Soft blush cheeks on friendly archetypes
-    if (species.accessory === 'none' || species.accessory === 'halo') {
-      for (const side of [-1, 1]) {
-        const cheek = new THREE.Mesh(this.cheekGeo, this.cheekMat);
-        cheek.scale.set(1.25, 0.7, 0.5);
-        cheek.position.set(side * 0.21, 0.05, 0.24);
-        bodyMesh.add(cheek);
-      }
-    }
-
-    const haloOrRing = this.attachAccessory(bodyMesh, species.accessory);
+    const accessoryGroup = new THREE.Group();
+    bodyMesh.add(accessoryGroup);
+    const haloOrRing = this.decorate(accessoryGroup, species);
 
     const selectionRing = new THREE.Mesh(this.selectionGeo, this.selectionMat);
     selectionRing.position.y = 0.025;
@@ -197,13 +231,80 @@ export class CreatureFactory {
       leftFoot,
       rightFoot,
       haloOrRing,
+      accessoryGroup,
       selectionRing,
       speciesId: species.id,
       agentId,
     };
   }
 
-  private attachAccessory(bodyMesh: THREE.Mesh, accessory: AccessoryKind): THREE.Object3D | undefined {
+  /** Bochechas (arquétipos amigáveis) + acessório da espécie, dentro do grupo de acessórios. */
+  private decorate(target: THREE.Group, species: SpeciesConfig): THREE.Object3D | undefined {
+    if (species.accessory === 'none' || species.accessory === 'halo') {
+      for (const side of [-1, 1]) {
+        const cheek = new THREE.Mesh(this.cheekGeo, this.cheekMat);
+        cheek.scale.set(1.25, 0.7, 0.5);
+        cheek.position.set(side * 0.21, 0.05, 0.24);
+        target.add(cheek);
+      }
+    }
+    return this.attachAccessory(target, species.accessory);
+  }
+
+  /**
+   * Troca a pele do agente para outro grupo (conversão, assimilação): cor do corpo,
+   * pés e acessório. Geometrias e materiais são compartilhados, nada a descartar.
+   */
+  public reskin(visual: CreatureVisual, species: SpeciesConfig): void {
+    if (visual.speciesId === species.id) return;
+    const bodyMat = this.getBodyMaterial(species.color, species.behavior === 'ai-agent');
+    visual.bodyMesh.material = bodyMat;
+    visual.leftFoot.material = bodyMat;
+    visual.rightFoot.material = bodyMat;
+    visual.accessoryGroup.clear();
+    visual.haloOrRing = this.decorate(visual.accessoryGroup, species);
+    visual.speciesId = species.id;
+    visual.root.userData.speciesId = species.id;
+    visual.bodyMesh.userData.speciesId = species.id;
+  }
+
+  /** Coroa dourada com brilho para o líder (política). Uma só na cena, segue o líder. */
+  public createLeaderMarker(): THREE.Group {
+    const group = new THREE.Group();
+    const crown = new THREE.Group();
+    const band = new THREE.Mesh(this.leaderBandGeo, this.goldMat);
+    band.castShadow = true;
+    crown.add(band);
+    const spikes = 5;
+    for (let i = 0; i < spikes; i++) {
+      const ang = (i / spikes) * Math.PI * 2;
+      const spike = new THREE.Mesh(this.leaderSpikeGeo, this.goldMat);
+      spike.position.set(Math.cos(ang) * 0.185, 0.115, Math.sin(ang) * 0.185);
+      crown.add(spike);
+      const gem = new THREE.Mesh(this.leaderGemGeo, this.leaderGemMat);
+      gem.position.set(Math.cos(ang + Math.PI / spikes) * 0.19, 0.0, Math.sin(ang + Math.PI / spikes) * 0.19);
+      crown.add(gem);
+    }
+    group.add(crown);
+    const glow = new THREE.Mesh(this.leaderGlowGeo, this.leaderGlowMat);
+    glow.position.y = -0.04;
+    glow.name = 'leader-glow';
+    group.add(glow);
+    return group;
+  }
+
+  /** Anéis de convicção (debate) num InstancedMesh só: escala e cor por agente. */
+  public createConvictionRings(capacity: number): THREE.InstancedMesh {
+    const mesh = new THREE.InstancedMesh(this.convictionGeo, this.convictionMat, capacity);
+    mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+    mesh.setColorAt(0, new THREE.Color(0xffffff));
+    mesh.count = 0;
+    mesh.frustumCulled = false;
+    mesh.renderOrder = 1;
+    return mesh;
+  }
+
+  private attachAccessory(bodyMesh: THREE.Object3D, accessory: AccessoryKind): THREE.Object3D | undefined {
     switch (accessory) {
       case 'horns': {
         // Angry V-brows + little horns
@@ -255,11 +356,11 @@ export class CreatureFactory {
         const gGroup = new THREE.Group();
         gGroup.position.set(0, 0.16, 0.31);
         for (const side of [-1, 1]) {
-          const lens = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.018, 8, 18), this.darkMat);
+          const lens = new THREE.Mesh(this.lensGeo, this.darkMat);
           lens.position.x = side * 0.115;
           gGroup.add(lens);
         }
-        const bridge = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.02, 0.02), this.darkMat);
+        const bridge = new THREE.Mesh(this.bridgeGeo, this.darkMat);
         gGroup.add(bridge);
         bodyMesh.add(gGroup);
         return undefined;
@@ -306,6 +407,16 @@ export class CreatureFactory {
     this.ringGeo.dispose();
     this.crownGeo.dispose();
     this.selectionGeo.dispose();
+    this.lensGeo.dispose();
+    this.bridgeGeo.dispose();
+    this.leaderBandGeo.dispose();
+    this.leaderSpikeGeo.dispose();
+    this.leaderGemGeo.dispose();
+    this.leaderGlowGeo.dispose();
+    this.convictionGeo.dispose();
+    this.leaderGemMat.dispose();
+    this.leaderGlowMat.dispose();
+    this.convictionMat.dispose();
     this.eyeWhiteMat.dispose();
     this.pupilMat.dispose();
     this.glintMat.dispose();

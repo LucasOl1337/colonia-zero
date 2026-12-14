@@ -1,0 +1,151 @@
+/* Lote (Monte Carlo): cartões por cenário, barra empilhada e histograma. */
+
+.batch-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.batch-section-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+
+.batch-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 6px;
+}
+
+.batch-card {
+  background: #f8fafc;
+  border: 1px solid #eef2f7;
+  border-radius: 9px;
+  padding: 7px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.batch-card-label {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.25;
+}
+
+.batch-card-value {
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+}
+
+.batch-card-note {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.batch-stack {
+  display: flex;
+  height: 14px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: #f1f5f9;
+}
+
+.batch-stack-seg {
+  height: 100%;
+  min-width: 0;
+}
+
+.batch-stack-seg + .batch-stack-seg {
+  border-left: 1px solid #ffffff;
+}
+
+.batch-stack-seg.is-empty {
+  background: repeating-linear-gradient(45deg, #e2e8f0 0 4px, #f1f5f9 4px 8px);
+}
+
+.batch-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.batch-legend strong {
+  color: var(--text-main);
+  font-variant-numeric: tabular-nums;
+}
+
+.batch-hist svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.batch-hist-bar {
+  fill: var(--accent);
+}
+
+.batch-hist-bar:hover {
+  fill: var(--accent-strong);
+}
+
+.batch-hist-axis {
+  stroke: #cbd5e1;
+  stroke-width: 1;
+}
+
+.batch-hist-tick {
+  font-size: 9.5px;
+  fill: var(--text-muted);
+}
+
+.batch-hist-foot {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.compact-table td.num,
+.compact-table th.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A tabela do lote cabe na barra lateral estreita: títulos quebram entre palavras, números não */
+.batch-results .compact-table th {
+  font-size: 9px;
+  letter-spacing: 0;
+  white-space: normal;
+  vertical-align: bottom;
+  padding: 4px 3px;
+}
+.batch-results .compact-table td {
+  padding: 4px 3px;
+}
+.batch-results .compact-table td.num,
+.batch-results .compact-table th.num {
+  white-space: nowrap;
+}
+.batch-results .compact-table th.num {
+  white-space: normal;
+}
+.batch-table-wrap {
+  overflow-x: auto;
+  margin: 0 -2px;
+}
+.sidebar-body {
+  overflow-x: hidden;
+}

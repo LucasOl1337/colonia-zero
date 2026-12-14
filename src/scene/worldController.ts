@@ -1,12 +1,16 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { DEFAULT_VOCAB } from '../engine/scenarios';
 import type {
   AgentState,
   EncounterRecord,
   GenerationFrame,
+  RoundEvent,
   ScenarioId,
+  ScenarioVocab,
   SpeciesConfig,
+  WorldEventKind,
 } from '../engine/types';
 import { CreatureFactory, type CreatureVisual } from './creatureFactory';
 import { createIslandDiorama, type IslandBundle } from './island';
@@ -14,12 +18,49 @@ import { createProceduralTextures, type TextureBundle } from './textures';
 
 export type CameraMode = 'overview' | 'closeup' | 'top' | 'cinema';
 
+/**
+ * Tom visual de um aviso flutuante; vira a classe `.floating-callout.tone-<tom>`.
+ * - error/forgive/fight/thought/coop: jogadas e rodadas (todos os cenários)
+ * - conquest/assimilated/converted/plunder/alliance: desfechos de território e debate
+ * - election/coup/domination/consensus/policy: eventos do mundo (WorldEvent)
+ */
+export type CalloutTone =
+  | 'error'
+  | 'forgive'
+  | 'fight'
+  | 'thought'
+  | 'coop'
+  | 'conquest'
+  | 'assimilated'
+  | 'converted'
+  | 'plunder'
+  | 'alliance'
+  | WorldEventKind;
+
+export const CALLOUT_TONES: readonly CalloutTone[] = [
+  'error',
+  'forgive',
+  'fight',
+  'thought',
+  'coop',
+  'conquest',
+  'assimilated',
+  'converted',
+  'plunder',
+  'alliance',
+  'election',
+  'coup',
+  'domination',
+  'consensus',
+  'policy',
+];
+
 export interface FloatingCallout {
   id: string;
   x: number;
   y: number;
   label: string;
-  tone: 'error' | 'forgive' | 'fight' | 'thought' | 'coop';
+  tone: CalloutTone;
 }
 
 export interface CloseupHudData {
@@ -42,6 +83,11 @@ interface AgentMotionTrack {
   willDie: boolean;
   isNewborn: boolean;
   wealthScale: number;
+  conviction: number;
+  /** Grupo novo a aplicar na resolução do ciclo (conversão/assimilação). */
+  pendingSpecies?: SpeciesConfig;
+  /** Momento (relógio da cena) em que trocou de pele; dirige o "pop". */
+  popStart: number;
 }
 
 interface BurstParticle {
@@ -50,6 +96,19 @@ interface BurstParticle {
   life: number;
   maxLife: number;
 }
+
+interface CalloutCandidate {
+  callout: FloatingCallout;
+  priority: number;
+}
+
+const WALK_END = 0.28;
+const ACTION_END = 0.8;
+const POP_DURATION = 0.55;
+const MAX_CONVICTION_RINGS = 640;
+
+const upper = (text: string): string => text.toLocaleUpperCase('pt-BR');
+const WHITE = new THREE.Color(0xffffff);
 
 export class World3DController {
   private container: HTMLElement;
@@ -67,20 +126,30 @@ export class World3DController {
   private particlesGroup = new THREE.Group();
   private particleGeo = new THREE.SphereGeometry(0.085, 8, 8);
   private burstParticles: BurstParticle[] = [];
+  private leaderMarker: THREE.Group;
+  private convictionRings: THREE.InstancedMesh;
 
   private agentTracks = new Map<number, AgentMotionTrack>();
   private speciesMap = new Map<string, SpeciesConfig>();
   private currentFrame: GenerationFrame | null = null;
   private currentScenario: ScenarioId = 'food-dilemma';
+  private vocab: ScenarioVocab = DEFAULT_VOCAB['food-dilemma'];
   private phaseProgress = 1; // 0 -> 1 through a generation animation
+  private frameIsInstant = true;
+  private resolvedApplied = true;
   private lastRoundBurstIndex = -1;
   private featuredEncounter: EncounterRecord | null = null;
   private selectedAgentId: number | null = null;
+  private leaderAgentId: number | null = null;
 
   private cameraMode: CameraMode = 'overview';
   private desiredCamPos = new THREE.Vector3(0, 21.5, 31.5);
   private desiredTarget = new THREE.Vector3(0, -1.2, 0.6);
   private isTransitioningCamera = false;
+  private cinemaAngle = 0;
+  private cinemaTime = 0;
+  private cinemaPos = new THREE.Vector3();
+  private cinemaTarget = new THREE.Vector3();
 
   private raycaster = new THREE.Raycaster();
   private pointerDownPos = { x: 0, y: 0 };
@@ -89,6 +158,11 @@ export class World3DController {
   private elapsed = 0;
   private lastCalloutEmit = 0;
   private resizeObserver: ResizeObserver;
+  private tmpMatrix = new THREE.Matrix4();
+  private tmpVec = new THREE.Vector3();
+  private tmpScale = new THREE.Vector3();
+  private tmpQuat = new THREE.Quaternion();
+  private tmpColor = new THREE.Color();
 
   public onSelectAgent?: (agentId: number | null) => void;
   public onCalloutsUpdate?: (callouts: FloatingCallout[], closeup: CloseupHudData | null) => void;
@@ -102,6 +176,8 @@ export class World3DController {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       powerPreference: 'high-performance',
+      // O gravador de vídeo copia o canvas para um 2D a cada quadro
+      preserveDrawingBuffer: true,
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height);
@@ -169,6 +245,13 @@ export class World3DController {
     this.scene.add(this.creaturesGroup);
     this.scene.add(this.particlesGroup);
 
+    // Fora do grupo das criaturas: não entram no clique (raycast)
+    this.leaderMarker = this.factory.createLeaderMarker();
+    this.leaderMarker.visible = false;
+    this.scene.add(this.leaderMarker);
+    this.convictionRings = this.factory.createConvictionRings(MAX_CONVICTION_RINGS);
+    this.scene.add(this.convictionRings);
+
     // Click picking
     this.renderer.domElement.addEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.addEventListener('pointerup', this.handlePointerUp);
@@ -177,6 +260,11 @@ export class World3DController {
     this.resizeObserver.observe(container);
 
     this.animate();
+  }
+
+  /** Canvas WebGL da cena (criado com preserveDrawingBuffer para gravação). */
+  public getCanvas(): HTMLCanvasElement {
+    return this.renderer.domElement;
   }
 
   private handleResize(): void {
@@ -225,6 +313,7 @@ export class World3DController {
   }
 
   public setCameraMode(mode: CameraMode): void {
+    const wasCinema = this.cameraMode === 'cinema';
     this.cameraMode = mode;
     if (mode === 'overview') {
       this.desiredCamPos.set(0, 21.5, 31.5);
@@ -236,8 +325,10 @@ export class World3DController {
       this.isTransitioningCamera = true;
     } else if (mode === 'closeup') {
       this.focusFeaturedEncounter();
-    } else if (mode === 'cinema') {
-      this.desiredTarget.set(0, -0.8, 0);
+    } else if (mode === 'cinema' && !wasCinema) {
+      // Começa a órbita de onde a câmera está, sem salto
+      this.cinemaAngle = Math.atan2(this.camera.position.x, this.camera.position.z);
+      this.cinemaTime = 0;
       this.isTransitioningCamera = false;
     }
   }
@@ -251,15 +342,29 @@ export class World3DController {
       return;
     }
     const spotPos = this.island.spots[enc.spotIndex].position;
-    this.desiredTarget.set(spotPos.x, 0.55, spotPos.z);
-    this.desiredCamPos.set(spotPos.x, 3.4, spotPos.z + 5.2);
+    // Território usa bandeira alta: enquadra um pouco mais aberto e mais alto
+    const tall = this.currentScenario === 'territory' || this.currentScenario === 'politics' || this.currentScenario === 'economy-100';
+    this.desiredTarget.set(spotPos.x, tall ? 0.75 : 0.55, spotPos.z);
+    this.desiredCamPos.set(spotPos.x, tall ? 3.9 : 3.4, spotPos.z + (tall ? 5.8 : 5.2));
     this.isTransitioningCamera = true;
   }
 
-  public configureWorld(foodSpots: number, scenario: ScenarioId, species: SpeciesConfig[]): void {
+  /**
+   * Prepara a ilha para o cenário. `vocab` (rules.vocab) nomeia as jogadas nos avisos;
+   * sem ele vale o vocabulário padrão do cenário.
+   */
+  public configureWorld(
+    foodSpots: number,
+    scenario: ScenarioId,
+    species: SpeciesConfig[],
+    vocab?: ScenarioVocab,
+  ): void {
     this.currentScenario = scenario;
+    this.vocab = vocab ?? DEFAULT_VOCAB[scenario] ?? DEFAULT_VOCAB['food-dilemma'];
     this.speciesMap = new Map(species.map((s) => [s.id, s]));
     this.island.rebuildSpots(foodSpots, scenario);
+    this.island.setPalaceColor(null);
+    this.leaderAgentId = null;
   }
 
   private perimeterPosition(index: number, total: number): THREE.Vector3 {
@@ -268,13 +373,35 @@ export class World3DController {
     return new THREE.Vector3(Math.cos(angle) * r, 0, Math.sin(angle) * r);
   }
 
+  private computeWealthScales(agents: AgentState[]): Map<number, number> {
+    const scales = new Map<number, number>();
+    const sc = this.currentScenario;
+    if (sc !== 'economy-100' && sc !== 'politics' && sc !== 'territory') return scales;
+    let sum = 0;
+    for (const a of agents) sum += Math.max(0, a.wealth);
+    const mean = agents.length > 0 ? sum / agents.length : 0;
+    if (mean <= 0) return scales;
+    for (const a of agents) {
+      scales.set(a.id, THREE.MathUtils.clamp(0.76 + Math.sqrt(Math.max(0, a.wealth) / mean) * 0.32, 0.72, 1.55));
+    }
+    return scales;
+  }
+
+  private findLeaderId(agents: AgentState[], frame?: GenerationFrame): number | null {
+    for (const a of agents) if (a.isLeader) return a.id;
+    return frame?.snapshot.government?.leaderAgentId ?? null;
+  }
+
   public syncInitialAgents(agents: AgentState[], species: SpeciesConfig[]): void {
     this.speciesMap = new Map(species.map((s) => [s.id, s]));
     this.clearCreatures();
     this.currentFrame = null;
     this.featuredEncounter = null;
     this.phaseProgress = 1;
+    this.frameIsInstant = true;
+    this.resolvedApplied = true;
 
+    const scales = this.computeWealthScales(agents);
     // Group by species around the perimeter just like the video intro ring!
     const sorted = [...agents].sort((a, b) => a.speciesId.localeCompare(b.speciesId));
     sorted.forEach((agent, idx) => {
@@ -284,6 +411,7 @@ export class World3DController {
       const pos = this.perimeterPosition(idx, sorted.length);
       visual.root.position.copy(pos);
       visual.root.lookAt(0, 0, 0);
+      visual.selectionRing.visible = agent.id === this.selectedAgentId;
       this.creaturesGroup.add(visual.root);
 
       this.agentTracks.set(agent.id, {
@@ -293,7 +421,9 @@ export class World3DController {
         lookTarget: new THREE.Vector3(0, 0, 0),
         willDie: false,
         isNewborn: false,
-        wealthScale: 1,
+        wealthScale: scales.get(agent.id) ?? 1,
+        conviction: agent.conviction ?? 0.5,
+        popStart: -100,
       });
     });
 
@@ -301,13 +431,21 @@ export class World3DController {
       spot.itemLeft.scale.setScalar(1);
       spot.itemRight.scale.setScalar(1);
     }
+    this.island.setSpotOwners([], false);
+    this.leaderAgentId = this.findLeaderId(agents);
+    const leader = this.leaderAgentId !== null ? agents.find((a) => a.id === this.leaderAgentId) : undefined;
+    this.island.setPalaceColor(leader ? (this.speciesMap.get(leader.speciesId)?.color ?? null) : null);
     this.onCalloutsUpdate?.([], null);
   }
 
   public applyGenerationFrame(frame: GenerationFrame, species: SpeciesConfig[], instant = false): void {
     this.speciesMap = new Map(species.map((s) => [s.id, s]));
+    // Ciclo anterior que não chegou à resolução (pulo de quadros): aplica antes de seguir
+    if (!this.resolvedApplied) this.applyResolution(true);
     this.currentFrame = frame;
     this.lastRoundBurstIndex = -1;
+    this.frameIsInstant = instant;
+    this.resolvedApplied = false;
 
     const diedSet = new Set(frame.diedAgentIds);
     const afterMap = new Map(frame.agentsAfter.map((a) => [a.id, a]));
@@ -320,8 +458,10 @@ export class World3DController {
       }
     }
 
+    this.leaderAgentId = this.findLeaderId(frame.agentsAfter, frame);
+
     // Pick the most interesting pair encounter for Closeup / HUD spotlight
-    this.featuredEncounter = this.pickFeaturedEncounter(frame.encounters);
+    this.featuredEncounter = this.pickFeaturedEncounter(frame.encounters, diedSet);
     if (this.cameraMode === 'closeup') {
       this.focusFeaturedEncounter();
     }
@@ -342,6 +482,7 @@ export class World3DController {
       }
     }
 
+    const scales = this.computeWealthScales(frame.agentsAfter);
     const total = Math.max(1, frame.agentsAfter.length);
     let edgeIdx = 0;
 
@@ -349,11 +490,15 @@ export class World3DController {
       const existing = this.agentTracks.get(id);
       const afterAgent = afterMap.get(id);
       const encInfo = encounterByAgent.get(id);
-      const speciesId =
-        afterAgent?.speciesId ||
-        (encInfo?.side === 'A' ? encInfo.enc.speciesAId : encInfo?.enc.speciesBId) ||
-        existing?.visual.speciesId;
-      const sp = speciesId ? this.speciesMap.get(speciesId) : undefined;
+      // Aparência no início do ciclo: grupo do encontro (antes de converter) ou o atual da malha
+      const startSpeciesId =
+        (encInfo ? (encInfo.side === 'A' ? encInfo.enc.speciesAId : encInfo.enc.speciesBId) : null) ||
+        existing?.visual.speciesId ||
+        afterAgent?.speciesId;
+      const finalSpeciesId = afterAgent?.speciesId || startSpeciesId;
+      const startSp = startSpeciesId ? this.speciesMap.get(startSpeciesId) : undefined;
+      const finalSp = finalSpeciesId ? this.speciesMap.get(finalSpeciesId) : undefined;
+      const sp = startSp ?? finalSp;
       if (!sp) continue;
 
       let visual = existing?.visual;
@@ -370,6 +515,9 @@ export class World3DController {
         visual.root.position.copy(startPos);
         visual.selectionRing.visible = id === this.selectedAgentId;
         this.creaturesGroup.add(visual.root);
+      } else if (startSp && visual.speciesId !== startSp.id && !encInfo) {
+        // Mudou de grupo sem encontro registrado: troca já
+        this.factory.reskin(visual, startSp);
       }
 
       let targetPos = startPos.clone();
@@ -393,10 +541,7 @@ export class World3DController {
         lookTarget = new THREE.Vector3(0, 0, 0);
       }
 
-      let wealthScale = 1;
-      if (this.currentScenario === 'economy-100' && afterAgent) {
-        wealthScale = THREE.MathUtils.clamp(0.76 + Math.sqrt(afterAgent.wealth / 100) * 0.32, 0.72, 1.55);
-      }
+      const pendingSpecies = finalSp && finalSp.id !== visual.speciesId ? finalSp : undefined;
 
       this.agentTracks.set(id, {
         visual,
@@ -407,7 +552,10 @@ export class World3DController {
         side: encInfo?.side,
         willDie: diedSet.has(id),
         isNewborn,
-        wealthScale,
+        wealthScale: scales.get(id) ?? 1,
+        conviction: afterAgent?.conviction ?? existing?.conviction ?? 0.5,
+        pendingSpecies,
+        popStart: existing?.popStart ?? -100,
       });
     }
 
@@ -417,11 +565,43 @@ export class World3DController {
     }
   }
 
-  private pickFeaturedEncounter(encounters: EncounterRecord[]): EncounterRecord | null {
+  /** Fim do ciclo: troca de pele dos convertidos, bandeiras de território e palácio. */
+  private applyResolution(silent: boolean): void {
+    this.resolvedApplied = true;
+    const frame = this.currentFrame;
+    if (!frame) return;
+
+    for (const track of this.agentTracks.values()) {
+      const next = track.pendingSpecies;
+      if (!next) continue;
+      track.pendingSpecies = undefined;
+      this.factory.reskin(track.visual, next);
+      if (!silent) {
+        track.popStart = this.elapsed;
+        const pos = track.visual.root.position;
+        this.spawnBurst(pos, new THREE.Color(next.color).getHex(), 7);
+      }
+    }
+
+    if (this.currentScenario === 'territory') {
+      const colors = (frame.spotOwners ?? []).map((owner) => (owner ? (this.speciesMap.get(owner)?.color ?? null) : null));
+      this.island.setSpotOwners(colors, !silent);
+    }
+
+    if (this.currentScenario === 'politics') {
+      const leader = this.leaderAgentId !== null ? frame.agentsAfter.find((a) => a.id === this.leaderAgentId) : undefined;
+      const leaderSpecies = leader?.speciesId ?? frame.snapshot.government?.leaderSpeciesId ?? null;
+      this.island.setPalaceColor(leaderSpecies ? (this.speciesMap.get(leaderSpecies)?.color ?? null) : null);
+    }
+  }
+
+  private pickFeaturedEncounter(encounters: EncounterRecord[], diedSet: Set<number>): EncounterRecord | null {
     const pairs = encounters.filter((e) => e.agentBId !== null);
     if (pairs.length === 0) return null;
+    const sc = this.currentScenario;
 
-    // Prefer encounters with AI thoughts, mistakes/forgives, or mixed species
+    // Prefer encounters with AI thoughts, mistakes/forgives, mixed species and,
+    // per scenario, the dramatic outcomes (battle, conquest, conversion, plunder, leader)
     let best = pairs[0];
     let bestScore = -1;
     for (const enc of pairs) {
@@ -431,7 +611,16 @@ export class World3DController {
         if (r.thoughtA || r.thoughtB) score += 8;
         if (r.mistakeA || r.mistakeB) score += 5;
         if (r.forgaveA || r.forgaveB) score += 6;
-        if (r.outcome === 'fight') score += 1;
+        if (r.outcome === 'fight') score += sc === 'territory' ? 4 : 1;
+        if ((r.outcome === 'a-exploits-b' || r.outcome === 'b-exploits-a') && sc !== 'food-dilemma') score += 2;
+      }
+      if (enc.convertedATo || enc.convertedBTo) score += sc === 'debate' ? 16 : 12;
+      if (enc.conqueredBy && enc.agentBId !== null) score += 9;
+      if (sc !== 'food-dilemma' && (diedSet.has(enc.agentAId) || (enc.agentBId !== null && diedSet.has(enc.agentBId)))) {
+        score += 5;
+      }
+      if (this.leaderAgentId !== null && (enc.agentAId === this.leaderAgentId || enc.agentBId === this.leaderAgentId)) {
+        score += 7;
       }
       if (score > bestScore) {
         bestScore = score;
@@ -481,15 +670,34 @@ export class World3DController {
     }
   }
 
-  private updateTrackPoses(progress: number): void {
-    const walkT = THREE.MathUtils.clamp(progress / 0.28, 0, 1);
-    const smoothWalk = walkT * walkT * (3 - 2 * walkT);
-    const actionT = THREE.MathUtils.clamp((progress - 0.28) / 0.52, 0, 1);
-    const resolveT = THREE.MathUtils.clamp((progress - 0.8) / 0.2, 0, 1);
+  /** Recursos do ponto (pão, moedas) somem durante o encontro; caixotes e púlpitos ficam. */
+  private spotItemsShrink(): boolean {
+    const sc = this.currentScenario;
+    return sc === 'food-dilemma' || sc === 'economy-100' || sc === 'politics';
+  }
 
-    // Update food visuals per spot
+  private roundBurstColor(r: RoundEvent): number | null {
+    const sc = this.currentScenario;
+    if (r.outcome === 'fight') return 0xff5a4f;
+    if (r.forgaveA || r.forgaveB) return 0x34d399;
+    if (sc === 'territory' && (r.outcome === 'a-exploits-b' || r.outcome === 'b-exploits-a')) return 0xf59e0b;
+    return null;
+  }
+
+  private updateTrackPoses(progress: number): void {
+    const walkT = THREE.MathUtils.clamp(progress / WALK_END, 0, 1);
+    const smoothWalk = walkT * walkT * (3 - 2 * walkT);
+    const actionT = THREE.MathUtils.clamp((progress - WALK_END) / (ACTION_END - WALK_END), 0, 1);
+    const resolveT = THREE.MathUtils.clamp((progress - ACTION_END) / (1 - ACTION_END), 0, 1);
+
+    if (!this.resolvedApplied && progress >= ACTION_END) {
+      this.applyResolution(this.frameIsInstant);
+    }
+
+    // Update spot items per spot
+    const shrinkItems = this.spotItemsShrink();
     const spotHasVisitor = new Map<number, EncounterRecord>();
-    if (this.currentFrame) {
+    if (this.currentFrame && shrinkItems) {
       for (const enc of this.currentFrame.encounters) {
         spotHasVisitor.set(enc.spotIndex, enc);
       }
@@ -499,7 +707,7 @@ export class World3DController {
       const enc = spotHasVisitor.get(spot.index);
       if (!enc || progress < 0.35) {
         spot.itemLeft.scale.setScalar(1);
-        spot.itemRight.scale.setScalar(1);
+        spot.itemRight.scale.setScalar(spot.flag ? 0.85 : 1);
       } else {
         const shrink = THREE.MathUtils.clamp(1 - actionT * 0.88, 0.15, 1);
         spot.itemLeft.scale.setScalar(shrink);
@@ -508,7 +716,7 @@ export class World3DController {
     }
 
     // Trigger fight particles once per round transition
-    if (this.currentFrame && progress >= 0.3 && progress <= 0.8) {
+    if (this.currentFrame && progress >= 0.3 && progress <= ACTION_END) {
       const maxRounds = Math.max(1, this.currentFrame.encounters[0]?.rounds.length || 1);
       const rIdx = Math.min(maxRounds - 1, Math.floor(actionT * maxRounds));
       if (rIdx !== this.lastRoundBurstIndex) {
@@ -519,11 +727,9 @@ export class World3DController {
           const r = enc.rounds[Math.min(rIdx, enc.rounds.length - 1)];
           const sp = this.island.spots[enc.spotIndex];
           if (!r || !sp) continue;
-          if (r.outcome === 'fight') {
-            this.spawnBurst(sp.position, 0xff5a4f, 4);
-            bursts++;
-          } else if (r.forgaveA || r.forgaveB) {
-            this.spawnBurst(sp.position, 0x34d399, 4);
+          const color = this.roundBurstColor(r);
+          if (color !== null) {
+            this.spawnBurst(sp.position, color, 4);
             bursts++;
           }
         }
@@ -532,11 +738,13 @@ export class World3DController {
 
     for (const track of this.agentTracks.values()) {
       const { visual } = track;
-      const baseScale = track.wealthScale;
+      const popT = (this.elapsed - track.popStart) / POP_DURATION;
+      const pop = popT >= 0 && popT < 1 ? 1 + Math.sin(popT * Math.PI) * 0.38 * (1 - popT * 0.5) : 1;
+      const baseScale = track.wealthScale * pop;
 
       if (track.isNewborn) {
-        const pop = progress < 0.76 ? 0.001 : THREE.MathUtils.clamp((progress - 0.76) / 0.24, 0.01, 1);
-        const elastic = pop < 1 ? Math.sin(pop * Math.PI * 0.65) * 1.12 : 1;
+        const born = progress < 0.76 ? 0.001 : THREE.MathUtils.clamp((progress - 0.76) / 0.24, 0.01, 1);
+        const elastic = born < 1 ? Math.sin(born * Math.PI * 0.65) * 1.12 : 1;
         visual.root.position.copy(track.targetPos);
         visual.root.scale.setScalar(Math.max(0.001, elastic * baseScale));
         continue;
@@ -562,7 +770,7 @@ export class World3DController {
       visual.root.scale.setScalar(baseScale);
 
       // Action animation during encounter
-      if (track.encounter && progress >= 0.28 && progress < 0.82) {
+      if (track.encounter && progress >= WALK_END && progress < 0.82) {
         const rounds = track.encounter.rounds;
         const rIdx = Math.min(rounds.length - 1, Math.floor(actionT * rounds.length));
         const r = rounds[rIdx];
@@ -602,6 +810,92 @@ export class World3DController {
         visual.haloOrRing.position.y = 0.58 + Math.sin(this.elapsed * 3.2 + track.visual.agentId) * 0.035;
       }
     }
+
+    this.updateLeaderMarker(resolveT);
+    this.updateConvictionRings();
+  }
+
+  private updateLeaderMarker(resolveT: number): void {
+    const track = this.leaderAgentId !== null ? this.agentTracks.get(this.leaderAgentId) : undefined;
+    if (!track || (track.willDie && resolveT > 0.5)) {
+      this.leaderMarker.visible = false;
+      return;
+    }
+    const root = track.visual.root;
+    const s = root.scale.x;
+    this.leaderMarker.visible = true;
+    this.leaderMarker.position.set(
+      root.position.x,
+      root.position.y + (1.2 + Math.sin(this.elapsed * 2.4) * 0.05) * s,
+      root.position.z,
+    );
+    this.leaderMarker.scale.setScalar(Math.max(0.2, s));
+    this.leaderMarker.rotation.y = this.elapsed * 0.9;
+  }
+
+  private updateConvictionRings(): void {
+    const rings = this.convictionRings;
+    if (this.currentScenario !== 'debate') {
+      rings.count = 0;
+      rings.visible = false;
+      return;
+    }
+    rings.visible = true;
+    let n = 0;
+    for (const track of this.agentTracks.values()) {
+      if (n >= MAX_CONVICTION_RINGS) break;
+      const root = track.visual.root;
+      const s = root.scale.x;
+      if (s < 0.05) continue;
+      // Anel no chão: maior e mais grosso quanto mais firme a posição
+      const c = THREE.MathUtils.clamp(track.conviction, 0, 1);
+      const radial = (0.72 + c * 0.75) * s;
+      this.tmpVec.set(root.position.x, 0.035, root.position.z);
+      this.tmpScale.set(radial, 1, radial);
+      this.tmpMatrix.compose(this.tmpVec, this.tmpQuat, this.tmpScale);
+      rings.setMatrixAt(n, this.tmpMatrix);
+      const sp = this.speciesMap.get(track.visual.speciesId);
+      this.tmpColor.set(sp?.color ?? '#ffffff').lerp(WHITE, 0.25 * (1 - c));
+      rings.setColorAt(n, this.tmpColor);
+      n++;
+    }
+    rings.count = n;
+    rings.instanceMatrix.needsUpdate = true;
+    if (rings.instanceColor) rings.instanceColor.needsUpdate = true;
+  }
+
+  /** Rótulo de uma rodada de dupla, conforme o cenário; null quando não vale aviso. */
+  private outcomeCallout(enc: EncounterRecord, r: RoundEvent): { label: string; tone: CalloutTone; priority: number } | null {
+    const sc = this.currentScenario;
+    if (enc.agentBId === null || sc === 'food-dilemma') return null;
+    const mixed = enc.speciesBId !== null && enc.speciesAId !== enc.speciesBId;
+    const v = this.vocab;
+    switch (r.outcome) {
+      case 'coop-coop':
+        if (!mixed) return null;
+        if (sc === 'territory') return { label: 'ALIANÇA', tone: 'alliance', priority: 3 };
+        return { label: upper(v.coopPast), tone: 'coop', priority: 1 };
+      case 'a-exploits-b':
+      case 'b-exploits-a':
+        if (sc === 'territory') return { label: 'SAQUE', tone: 'plunder', priority: 5 };
+        if (sc === 'debate') return { label: upper(v.defectPast), tone: 'fight', priority: 3 };
+        return { label: upper(v.defectPast), tone: 'plunder', priority: 3 };
+      case 'fight':
+        if (sc === 'territory') return { label: 'BATALHA', tone: 'fight', priority: 4 };
+        if (sc === 'debate') return { label: 'BATE-BOCA', tone: 'fight', priority: 2 };
+        return { label: 'CONFRONTO', tone: 'fight', priority: 2 };
+      default:
+        return null;
+    }
+  }
+
+  private projectToScreen(x: number, y: number, z: number, w: number, h: number): { x: number; y: number } | null {
+    const proj = this.tmpVec.set(x, y, z).project(this.camera);
+    if (proj.z > 1) return null;
+    const sx = (proj.x * 0.5 + 0.5) * w;
+    const sy = (-proj.y * 0.5 + 0.5) * h;
+    if (sx < 40 || sx > w - 40 || sy < 40 || sy > h - 40) return null;
+    return { x: Math.round(sx), y: Math.round(sy) };
   }
 
   private emitCalloutsIfDue(): void {
@@ -609,52 +903,110 @@ export class World3DController {
     if (this.elapsed - this.lastCalloutEmit < 0.08) return;
     this.lastCalloutEmit = this.elapsed;
 
+    const frame = this.currentFrame;
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
-    const callouts: FloatingCallout[] = [];
-    const proj = new THREE.Vector3();
+    const candidates: CalloutCandidate[] = [];
+    const progress = this.phaseProgress;
+    const actionT = THREE.MathUtils.clamp((progress - WALK_END) / (ACTION_END - WALK_END), 0, 1);
+    const sc = this.currentScenario;
 
-    const actionT = THREE.MathUtils.clamp((this.phaseProgress - 0.28) / 0.52, 0, 1);
-
-    if (this.phaseProgress >= 0.25 && this.phaseProgress <= 0.92) {
-      for (const enc of this.currentFrame.encounters) {
-        if (callouts.length >= 6) break;
+    // 1. Rodadas: pensamento de IA, erro, perdão e a jogada do cenário
+    if (progress >= 0.25 && progress <= 0.92) {
+      for (const enc of frame.encounters) {
         const spot = this.island.spots[enc.spotIndex];
         if (!spot || enc.rounds.length === 0) continue;
         const rIdx = Math.min(enc.rounds.length - 1, Math.floor(actionT * enc.rounds.length));
         const r = enc.rounds[rIdx];
 
         let label = '';
-        let tone: FloatingCallout['tone'] = 'coop';
+        let tone: CalloutTone = 'coop';
+        let priority = 0;
         if (r.thoughtA) {
           label = `🤖 ${r.thoughtA}`;
           tone = 'thought';
+          priority = 10;
         } else if (r.thoughtB) {
           label = `🤖 ${r.thoughtB}`;
           tone = 'thought';
+          priority = 10;
         } else if (r.mistakeA || r.mistakeB) {
           label = 'ERRO!';
           tone = 'error';
+          priority = 8;
         } else if (r.forgaveA || r.forgaveB) {
           label = 'PERDOOU';
           tone = 'forgive';
+          priority = 7;
+        } else if (progress < ACTION_END) {
+          const out = this.outcomeCallout(enc, r);
+          if (out) {
+            label = out.label;
+            tone = out.tone;
+            priority = out.priority;
+          }
         }
-
         if (!label) continue;
 
-        proj.set(spot.position.x, 1.55, spot.position.z).project(this.camera);
-        if (proj.z > 1) continue;
-        const sx = (proj.x * 0.5 + 0.5) * w;
-        const sy = (-proj.y * 0.5 + 0.5) * h;
-        if (sx < 40 || sx > w - 40 || sy < 40 || sy > h - 40) continue;
-        callouts.push({
-          id: `${enc.spotIndex}-${rIdx}`,
-          x: Math.round(sx),
-          y: Math.round(sy),
-          label,
-          tone,
-        });
+        const p = this.projectToScreen(spot.position.x, 1.55, spot.position.z, w, h);
+        if (!p) continue;
+        candidates.push({ callout: { id: `${enc.spotIndex}-${rIdx}`, x: p.x, y: p.y, label, tone }, priority });
       }
+    }
+
+    // 2. Desfecho: conquista, assimilação, convencimento
+    if (progress >= ACTION_END - 0.02 && progress < 1) {
+      for (const enc of frame.encounters) {
+        const spot = this.island.spots[enc.spotIndex];
+        if (!spot) continue;
+        if (enc.conqueredBy && sc === 'territory') {
+          const p = this.projectToScreen(spot.position.x, 2.05, spot.position.z, w, h);
+          // Ocupar ponto vazio sozinho vale menos que tomar numa disputa
+          if (p) {
+            candidates.push({
+              callout: { id: `conq-${enc.spotIndex}`, x: p.x, y: p.y, label: 'CONQUISTOU', tone: 'conquest' },
+              priority: enc.agentBId === null ? 2 : 9,
+            });
+          }
+        }
+        for (const side of ['A', 'B'] as const) {
+          const to = side === 'A' ? enc.convertedATo : enc.convertedBTo;
+          const agentId = side === 'A' ? enc.agentAId : enc.agentBId;
+          if (!to || agentId === null) continue;
+          const track = this.agentTracks.get(agentId);
+          const pos = track ? track.visual.root.position : spot.position;
+          const p = this.projectToScreen(pos.x, 1.35, pos.z, w, h);
+          if (!p) continue;
+          const isDebate = sc === 'debate';
+          candidates.push({
+            callout: {
+              id: `conv-${agentId}`,
+              x: p.x,
+              y: p.y,
+              label: isDebate ? 'CONVENCIDO' : 'ASSIMILADO',
+              tone: isDebate ? 'converted' : 'assimilated',
+            },
+            priority: 11,
+          });
+        }
+      }
+    }
+
+    candidates.sort((a, b) => b.priority - a.priority);
+    const callouts: FloatingCallout[] = candidates.slice(0, 7).map((c) => c.callout);
+
+    // 3. Eventos do mundo: perto do líder (eleição, golpe, política) ou do centro da ilha
+    const events = frame.events ?? [];
+    if (events.length > 0 && progress >= 0.55) {
+      const leaderTrack = this.leaderAgentId !== null ? this.agentTracks.get(this.leaderAgentId) : undefined;
+      events.slice(0, 3).forEach((ev, i) => {
+        const nearLeader = leaderTrack && (ev.kind === 'election' || ev.kind === 'coup' || ev.kind === 'policy');
+        const anchor = nearLeader ? leaderTrack.visual.root.position : this.island.centerAnchor;
+        const p = this.projectToScreen(anchor.x, anchor.y + (nearLeader ? 1.9 : 0.6), anchor.z, w, h);
+        const x = p ? p.x : Math.round(w / 2);
+        const y = (p ? p.y : Math.round(h * 0.22)) - i * 38;
+        callouts.push({ id: `ev-${ev.generation}-${i}`, x, y, label: ev.text, tone: ev.kind });
+      });
     }
 
     let closeup: CloseupHudData | null = null;
@@ -678,6 +1030,21 @@ export class World3DController {
     this.onCalloutsUpdate(callouts, closeup);
   }
 
+  /** Órbita lenta e contínua para gravação: raio e altura "respiram" devagar. */
+  private updateCinemaCamera(dt: number): void {
+    this.cinemaTime += dt;
+    this.cinemaAngle += dt * 0.085;
+    const t = this.cinemaTime;
+    const radius = 30 + Math.sin(t * 0.052) * 4.5;
+    const height = 17.5 + Math.sin(t * 0.037 + 0.6) * 5 + Math.sin(t * 0.11) * 0.6;
+    this.cinemaPos.set(Math.sin(this.cinemaAngle) * radius, height, Math.cos(this.cinemaAngle) * radius);
+    this.cinemaTarget.set(Math.sin(t * 0.043) * 1.6, -0.6 + Math.sin(t * 0.061) * 0.35, Math.cos(t * 0.031) * 1.6);
+    // Suaviza a entrada no modo e qualquer ajuste de rumo
+    const k = 1 - Math.exp(-dt * 1.6);
+    this.camera.position.lerp(this.cinemaPos, k);
+    this.controls.target.lerp(this.cinemaTarget, k);
+  }
+
   private animate = (): void => {
     this.rafId = requestAnimationFrame(this.animate);
     const dt = Math.min(this.clock.getDelta(), 0.05);
@@ -689,12 +1056,11 @@ export class World3DController {
       cloud.position.y = base.baseY + Math.sin(this.elapsed * 0.45 + base.phase) * 0.35;
       cloud.position.x = base.baseX + Math.cos(this.elapsed * 0.16 + base.phase) * 0.65;
     }
+    this.island.update(this.elapsed);
 
     // Camera transitions / cinema slow orbit
     if (this.cameraMode === 'cinema') {
-      const angle = this.elapsed * 0.14;
-      this.camera.position.set(Math.sin(angle) * 32.0, 20.0, Math.cos(angle) * 32.0);
-      this.controls.target.lerp(this.desiredTarget, 0.06);
+      this.updateCinemaCamera(dt);
     } else if (this.isTransitioningCamera) {
       this.camera.position.lerp(this.desiredCamPos, 0.075);
       this.controls.target.lerp(this.desiredTarget, 0.085);
@@ -719,6 +1085,8 @@ export class World3DController {
       this.creaturesGroup.remove(track.visual.root);
     }
     this.agentTracks.clear();
+    this.leaderMarker.visible = false;
+    this.convictionRings.count = 0;
   }
 
   public dispose(): void {
@@ -731,6 +1099,7 @@ export class World3DController {
       (p.mesh.material as THREE.Material).dispose();
     }
     this.particleGeo.dispose();
+    this.convictionRings.dispose();
     this.controls.dispose();
     this.factory.dispose();
     this.island.dispose();

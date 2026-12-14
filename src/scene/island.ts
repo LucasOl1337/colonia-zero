@@ -1,6 +1,15 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ScenarioId } from '../engine/types';
 import type { TextureBundle } from './textures';
+
+/** Bandeira de território fincada num ponto (cenário de território). */
+export interface SpotFlagVisual {
+  banner: THREE.Mesh;
+  material: THREE.MeshStandardMaterial;
+  ownerColor: string | null;
+  raiseStart: number;
+}
 
 export interface FoodSpotVisual {
   index: number;
@@ -8,6 +17,7 @@ export interface FoodSpotVisual {
   group: THREE.Group;
   itemLeft: THREE.Mesh;
   itemRight: THREE.Mesh;
+  flag?: SpotFlagVisual;
 }
 
 export interface IslandBundle {
@@ -15,9 +25,19 @@ export interface IslandBundle {
   radius: number;
   clouds: THREE.Group[];
   spots: FoodSpotVisual[];
+  /** Centro do palácio (política) ou da ilha; usado para posicionar avisos de eventos. */
+  centerAnchor: THREE.Vector3;
   rebuildSpots: (count: number, scenario: ScenarioId) => void;
+  /** Território: cor do dono de cada ponto (null = neutro). `animate` ergue a bandeira que mudou de dono. */
+  setSpotOwners: (colors: Array<string | null>, animate: boolean) => void;
+  /** Política: cor do partido no poder na bandeira do palácio (null = sem governo). */
+  setPalaceColor: (color: string | null) => void;
+  /** Animações contínuas (bandeiras, palácio); chamar a cada quadro. */
+  update: (elapsed: number) => void;
   dispose: () => void;
 }
+
+export const NEUTRAL_OWNER_COLOR = '#9aa0a6';
 
 function detRand(seed: number): number {
   let n = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b);
@@ -26,11 +46,14 @@ function detRand(seed: number): number {
 }
 
 /** Distributes N spots evenly across the circular meadow using Vogel's golden-angle spiral. */
-export function computeSpotPositions(count: number, maxRadius: number): THREE.Vector3[] {
+export function computeSpotPositions(count: number, maxRadius: number, innerRadius = 0): THREE.Vector3[] {
   const positions: THREE.Vector3[] = [];
   const goldenAngle = Math.PI * (3 - Math.sqrt(5));
+  const inner2 = innerRadius * innerRadius;
+  const span = Math.max(0, maxRadius * maxRadius - inner2);
   for (let i = 0; i < count; i++) {
-    const r = maxRadius * Math.sqrt((i + 0.65) / count);
+    // Mesma área por ponto; com raio interno, abre uma praça livre no centro
+    const r = Math.sqrt(inner2 + span * ((i + 0.65) / count));
     const theta = i * goldenAngle;
     positions.push(new THREE.Vector3(Math.cos(theta) * r, 0, Math.sin(theta) * r));
   }
@@ -258,7 +281,9 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     clouds.push(cloud);
   }
 
-  // 7. Dynamic food spots container (subtle recessed mossy clearing + 2 golden pães de queijo or gold coins)
+  // 7. Dynamic spots container: the props on each spot depend on the scenario
+  //    food-dilemma: 2 pães de queijo · economy/politics: coin stacks + market stall
+  //    territory: supply crates + faction flag · debate: lectern pair
   const spotsGroup = new THREE.Group();
   group.add(spotsGroup);
 
@@ -269,6 +294,13 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     normalScale: new THREE.Vector2(0.75, 0.75),
     color: 0xc2d4a7,
     roughness: 0.96,
+  });
+  const tribunePadMat = new THREE.MeshStandardMaterial({
+    map: textures.spotMap,
+    normalMap: textures.spotNormal,
+    normalScale: new THREE.Vector2(0.5, 0.5),
+    color: 0xe7dcc8,
+    roughness: 0.82,
   });
 
   const breadGeo = new THREE.SphereGeometry(0.19, 18, 14);
@@ -282,7 +314,6 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     metalness: 0.03,
   });
 
-  const coinGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.08, 22);
   const coinMat = new THREE.MeshStandardMaterial({
     map: textures.coinMap,
     normalMap: textures.coinNormal,
@@ -290,43 +321,244 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     roughness: 0.22,
     metalness: 0.86,
   });
+  // Pilha de 4 moedas levemente desalinhadas, numa geometria só (1 draw call por pilha)
+  const coinParts: THREE.BufferGeometry[] = [];
+  for (let c = 0; c < 4; c++) {
+    const g = new THREE.CylinderGeometry(0.2, 0.2, 0.066, 22).toNonIndexed();
+    g.translate((detRand(c * 13 + 1) - 0.5) * 0.05, 0.033 + c * 0.07, (detRand(c * 13 + 2) - 0.5) * 0.05);
+    coinParts.push(g);
+  }
+  const coinStackGeo = mergeGeometries(coinParts) ?? new THREE.CylinderGeometry(0.2, 0.2, 0.28, 22);
+  for (const g of coinParts) g.dispose();
 
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x9a6b43, roughness: 0.78, metalness: 0.02 });
+
+  // Banca de feira: dois postes atrás do ponto + toldo listrado
+  const stallParts: THREE.BufferGeometry[] = [];
+  for (const side of [-1, 1]) {
+    const post = new THREE.CylinderGeometry(0.035, 0.04, 1.46, 8).toNonIndexed();
+    post.translate(side * 0.64, 0.73, -0.66);
+    stallParts.push(post);
+  }
+  const shelf = new THREE.BoxGeometry(1.24, 0.05, 0.18).toNonIndexed();
+  shelf.translate(0, 0.42, -0.66);
+  stallParts.push(shelf);
+  const stallFrameGeo = mergeGeometries(stallParts) ?? new THREE.BoxGeometry(0.1, 0.1, 0.1);
+  for (const g of stallParts) g.dispose();
+  const awningGeo = new THREE.BoxGeometry(1.42, 0.045, 0.62);
+  awningGeo.rotateX(0.32);
+  awningGeo.translate(0, 1.5, -0.6);
+  const awningMat = new THREE.MeshStandardMaterial({ map: textures.awningMap, roughness: 0.7 });
+
+  // Território: caixotes de suprimento + mastro com bandeira da facção dona
+  const crateGeo = new THREE.BoxGeometry(0.2, 0.2, 0.2);
+  crateGeo.translate(0, 0.1, 0);
+  const poleParts: THREE.BufferGeometry[] = [];
+  const poleStem = new THREE.CylinderGeometry(0.024, 0.03, 1.55, 8).toNonIndexed();
+  poleStem.translate(0, 0.775, 0);
+  poleParts.push(poleStem);
+  const poleTip = new THREE.SphereGeometry(0.05, 10, 8).toNonIndexed();
+  poleTip.translate(0, 1.58, 0);
+  poleParts.push(poleTip);
+  const poleGeo = mergeGeometries(poleParts) ?? new THREE.CylinderGeometry(0.024, 0.03, 1.55, 8);
+  for (const g of poleParts) g.dispose();
+  const poleMat = new THREE.MeshStandardMaterial({ color: 0xd9d4c7, roughness: 0.35, metalness: 0.55 });
+  const bannerGeo = new THREE.PlaneGeometry(0.56, 0.34, 1, 1);
+  bannerGeo.translate(0.29, 0, 0);
+
+  // Debate: púlpito (coluna + tampo inclinado voltado para o orador)
+  const lecternParts: THREE.BufferGeometry[] = [];
+  const lecternBase = new THREE.BoxGeometry(0.22, 0.04, 0.22).toNonIndexed();
+  lecternBase.translate(0, 0.02, 0);
+  lecternParts.push(lecternBase);
+  const lecternColumn = new THREE.BoxGeometry(0.11, 0.44, 0.11).toNonIndexed();
+  lecternColumn.translate(0, 0.24, 0);
+  lecternParts.push(lecternColumn);
+  const lecternTop = new THREE.BoxGeometry(0.26, 0.035, 0.2).toNonIndexed();
+  lecternTop.rotateX(0.42);
+  lecternTop.translate(0, 0.48, 0);
+  lecternParts.push(lecternTop);
+  const lecternGeo = mergeGeometries(lecternParts) ?? new THREE.BoxGeometry(0.2, 0.5, 0.2);
+  for (const g of lecternParts) g.dispose();
+  const lecternMat = new THREE.MeshStandardMaterial({ color: 0x6b4a33, roughness: 0.55, metalness: 0.05 });
+
+  // 8. Política: praça central com o palácio do governo e a bandeira do partido no poder
+  const palace = new THREE.Group();
+  palace.visible = false;
+  group.add(palace);
+  const marbleMat = new THREE.MeshStandardMaterial({ color: 0xf2eee6, roughness: 0.42, metalness: 0.04 });
+  const domeMat = new THREE.MeshStandardMaterial({
+    color: 0x5fb3a8,
+    roughness: 0.3,
+    metalness: 0.55,
+  });
+  const plazaGeo = new THREE.CylinderGeometry(2.25, 2.35, 0.05, 48);
+  const plazaMat = new THREE.MeshStandardMaterial({
+    map: textures.spotMap,
+    color: 0xd8cfbf,
+    roughness: 0.85,
+  });
+  const plaza = new THREE.Mesh(plazaGeo, plazaMat);
+  plaza.position.y = 0.025;
+  plaza.receiveShadow = true;
+  palace.add(plaza);
+
+  const palaceParts: THREE.BufferGeometry[] = [];
+  const steps = new THREE.BoxGeometry(2.0, 0.16, 1.4).toNonIndexed();
+  steps.translate(0, 0.08, 0);
+  palaceParts.push(steps);
+  const steps2 = new THREE.BoxGeometry(1.8, 0.12, 1.22).toNonIndexed();
+  steps2.translate(0, 0.22, 0);
+  palaceParts.push(steps2);
+  const hall = new THREE.BoxGeometry(1.36, 0.78, 0.74).toNonIndexed();
+  hall.translate(0, 0.67, -0.16);
+  palaceParts.push(hall);
+  for (let c = 0; c < 6; c++) {
+    const col = new THREE.CylinderGeometry(0.055, 0.065, 0.8, 10).toNonIndexed();
+    col.translate(-0.7 + c * 0.28, 0.68, 0.42);
+    palaceParts.push(col);
+  }
+  const entablature = new THREE.BoxGeometry(1.62, 0.1, 1.12).toNonIndexed();
+  entablature.translate(0, 1.13, 0.02);
+  palaceParts.push(entablature);
+  const pediment = new THREE.CylinderGeometry(0.34, 0.34, 1.6, 3, 1).toNonIndexed();
+  pediment.rotateZ(Math.PI / 2);
+  pediment.rotateX(-Math.PI / 2);
+  pediment.scale(1, 0.62, 1.9);
+  pediment.translate(0, 1.29, 0.02);
+  palaceParts.push(pediment);
+  const palaceBodyGeo = mergeGeometries(palaceParts) ?? new THREE.BoxGeometry(1.4, 1.2, 1);
+  for (const g of palaceParts) g.dispose();
+  const palaceBody = new THREE.Mesh(palaceBodyGeo, marbleMat);
+  palaceBody.castShadow = true;
+  palaceBody.receiveShadow = true;
+  palace.add(palaceBody);
+
+  const domeGeo = new THREE.SphereGeometry(0.36, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2);
+  const dome = new THREE.Mesh(domeGeo, domeMat);
+  dome.position.set(0, 1.3, -0.16);
+  dome.castShadow = true;
+  palace.add(dome);
+
+  const palacePole = new THREE.Mesh(poleGeo, poleMat);
+  palacePole.position.set(0, 1.5, -0.16);
+  palacePole.scale.setScalar(0.72);
+  palace.add(palacePole);
+  const palaceFlagMat = new THREE.MeshStandardMaterial({
+    color: NEUTRAL_OWNER_COLOR,
+    roughness: 0.62,
+    side: THREE.DoubleSide,
+  });
+  const palaceFlag = new THREE.Mesh(bannerGeo, palaceFlagMat);
+  palaceFlag.position.set(0, 2.45, -0.16);
+  palaceFlag.scale.setScalar(0.9);
+  palaceFlag.castShadow = true;
+  palace.add(palaceFlag);
+
+  const centerAnchor = new THREE.Vector3(0, 0, 0);
   const spots: FoodSpotVisual[] = [];
+  let spotMaterials: THREE.Material[] = [];
+  let lastElapsed = 0;
+  let palaceColor: string | null = null;
+  let palaceRaiseStart = -100;
 
   function rebuildSpots(count: number, scenario: ScenarioId): void {
     while (spotsGroup.children.length > 0) {
       spotsGroup.remove(spotsGroup.children[0]);
     }
+    for (const m of spotMaterials) m.dispose();
+    spotMaterials = [];
     spots.length = 0;
 
+    const isPolitics = scenario === 'politics';
+    const isMarket = scenario === 'economy-100' || isPolitics;
+    const isTerritory = scenario === 'territory';
+    const isDebate = scenario === 'debate';
+    palace.visible = isPolitics;
+    centerAnchor.set(0, isPolitics ? 2.6 : 1.6, isPolitics ? -0.16 : 0);
+
     const clamped = Math.max(4, Math.min(80, count));
-    const positions = computeSpotPositions(clamped, radius - 3.3);
-    const isEconomy = scenario === 'economy-100';
+    const positions = computeSpotPositions(clamped, radius - 3.3, isPolitics ? 3.0 : 0);
 
     for (let i = 0; i < clamped; i++) {
       const pos = positions[i];
       const sg = new THREE.Group();
       sg.position.copy(pos);
 
-      const pad = new THREE.Mesh(padGeo, padMat);
+      const pad = new THREE.Mesh(padGeo, isDebate ? tribunePadMat : padMat);
       pad.position.y = 0.024;
       pad.receiveShadow = true;
       sg.add(pad);
 
-      const itemGeo = isEconomy ? coinGeo : breadGeo;
-      const itemMat = isEconomy ? coinMat : breadMat;
+      let itemGeo: THREE.BufferGeometry = breadGeo;
+      let itemMat: THREE.Material = breadMat;
+      let itemY = 0.165;
+      let itemX = 0.2;
+      if (isMarket) {
+        itemGeo = coinStackGeo;
+        itemMat = coinMat;
+        itemY = 0.0;
+      } else if (isTerritory) {
+        itemGeo = crateGeo;
+        itemMat = woodMat;
+        itemY = 0.0;
+        itemX = 0.16;
+      } else if (isDebate) {
+        itemGeo = lecternGeo;
+        itemMat = lecternMat;
+        itemY = 0.0;
+        itemX = 0.22;
+      }
 
       const itemLeft = new THREE.Mesh(itemGeo, itemMat);
-      itemLeft.position.set(-0.2, isEconomy ? 0.08 : 0.165, 0.02);
+      itemLeft.position.set(-itemX, itemY, isTerritory ? -0.22 : 0.02);
       itemLeft.castShadow = true;
       itemLeft.receiveShadow = true;
       sg.add(itemLeft);
 
       const itemRight = new THREE.Mesh(itemGeo, itemMat);
-      itemRight.position.set(0.2, isEconomy ? 0.08 : 0.165, -0.02);
+      itemRight.position.set(itemX, itemY, isTerritory ? -0.22 : -0.02);
       itemRight.castShadow = true;
       itemRight.receiveShadow = true;
       sg.add(itemRight);
+
+      if (isDebate) {
+        // Tampo inclinado de cada púlpito voltado para o orador do seu lado
+        itemLeft.rotation.y = -Math.PI / 2;
+        itemRight.rotation.y = Math.PI / 2;
+      } else if (isTerritory) {
+        itemLeft.rotation.y = 0.35;
+        itemRight.rotation.y = -0.2;
+        itemRight.scale.setScalar(0.85);
+      }
+
+      if (isMarket) {
+        const frame = new THREE.Mesh(stallFrameGeo, woodMat);
+        frame.castShadow = true;
+        sg.add(frame);
+        const awning = new THREE.Mesh(awningGeo, awningMat);
+        awning.castShadow = true;
+        sg.add(awning);
+      }
+
+      let flag: SpotFlagVisual | undefined;
+      if (isTerritory) {
+        const pole = new THREE.Mesh(poleGeo, poleMat);
+        pole.position.set(0, 0, -0.5);
+        pole.castShadow = true;
+        sg.add(pole);
+        const material = new THREE.MeshStandardMaterial({
+          color: NEUTRAL_OWNER_COLOR,
+          roughness: 0.62,
+          side: THREE.DoubleSide,
+        });
+        spotMaterials.push(material);
+        const banner = new THREE.Mesh(bannerGeo, material);
+        banner.position.set(0, 0.7, -0.5);
+        banner.castShadow = true;
+        sg.add(banner);
+        flag = { banner, material, ownerColor: null, raiseStart: -100 };
+      }
 
       spotsGroup.add(sg);
       spots.push({
@@ -335,7 +567,58 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
         group: sg,
         itemLeft,
         itemRight,
+        flag,
       });
+    }
+  }
+
+  function setSpotOwners(colors: Array<string | null>, animate: boolean): void {
+    for (const spot of spots) {
+      const flag = spot.flag;
+      if (!flag) continue;
+      const next = colors[spot.index] ?? null;
+      if (next === flag.ownerColor) continue;
+      flag.ownerColor = next;
+      flag.material.color.set(next ?? NEUTRAL_OWNER_COLOR);
+      flag.raiseStart = animate ? lastElapsed : -100;
+    }
+  }
+
+  function setPalaceColor(color: string | null): void {
+    if (color === palaceColor) return;
+    const animate = palaceColor !== null || color !== null;
+    palaceColor = color;
+    palaceFlagMat.color.set(color ?? NEUTRAL_OWNER_COLOR);
+    palaceRaiseStart = animate ? lastElapsed : -100;
+  }
+
+  const easeOutBack = (t: number): number => {
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  };
+
+  function update(elapsed: number): void {
+    lastElapsed = elapsed;
+    for (const spot of spots) {
+      const flag = spot.flag;
+      if (!flag) continue;
+      const top = flag.ownerColor ? 1.36 : 0.78;
+      const t = THREE.MathUtils.clamp((elapsed - flag.raiseStart) / 0.75, 0, 1);
+      const y = 0.3 + (top - 0.3) * (t >= 1 ? 1 : easeOutBack(t));
+      flag.banner.position.y = y;
+      const pop = t < 1 ? 1 + Math.sin(t * Math.PI) * 0.35 : 1;
+      flag.banner.scale.set(pop, pop, 1);
+      // Tremular barato: só gira em torno do mastro
+      flag.banner.rotation.y = Math.sin(elapsed * 2.3 + spot.index * 1.7) * 0.28;
+    }
+    if (palace.visible) {
+      const t = THREE.MathUtils.clamp((elapsed - palaceRaiseStart) / 0.9, 0, 1);
+      const pop = t < 1 ? 1 + Math.sin(t * Math.PI) * 0.4 : 1;
+      palaceFlag.position.y = 1.85 + 0.6 * (t >= 1 ? 1 : easeOutBack(t));
+      palaceFlag.scale.set(0.9 * pop, 0.9 * pop, 1);
+      palaceFlag.rotation.y = Math.sin(elapsed * 1.9) * 0.3;
+      palaceFlag.visible = palaceColor !== null || t < 1;
     }
   }
 
@@ -346,7 +629,11 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     radius,
     clouds,
     spots,
+    centerAnchor,
     rebuildSpots,
+    setSpotOwners,
+    setPalaceColor,
+    update,
     dispose() {
       topGeo.dispose();
       grassMat.dispose();
@@ -364,10 +651,30 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
       cloudMat.dispose();
       padGeo.dispose();
       padMat.dispose();
+      tribunePadMat.dispose();
       breadGeo.dispose();
       breadMat.dispose();
-      coinGeo.dispose();
+      coinStackGeo.dispose();
       coinMat.dispose();
+      woodMat.dispose();
+      stallFrameGeo.dispose();
+      awningGeo.dispose();
+      awningMat.dispose();
+      crateGeo.dispose();
+      poleGeo.dispose();
+      poleMat.dispose();
+      bannerGeo.dispose();
+      lecternGeo.dispose();
+      lecternMat.dispose();
+      for (const m of spotMaterials) m.dispose();
+      spotMaterials = [];
+      marbleMat.dispose();
+      domeMat.dispose();
+      plazaGeo.dispose();
+      plazaMat.dispose();
+      palaceBodyGeo.dispose();
+      domeGeo.dispose();
+      palaceFlagMat.dispose();
     },
   };
 }
