@@ -37,6 +37,7 @@ fi
 
 ELECTRON=""
 for cand in electron43 electron42 electron41 electron40 electron39 electron; do
+  if [[ -x "/usr/bin/$cand" ]]; then ELECTRON="/usr/bin/$cand"; break; fi
   if command -v "$cand" >/dev/null 2>&1; then ELECTRON="$(command -v "$cand")"; break; fi
 done
 if [[ -z "$ELECTRON" ]]; then
@@ -78,6 +79,14 @@ mv -T "$NOVO" "$APP"
 mkdir -p "$(dirname "$BIN")" "$(dirname "$DESKTOP_FILE")" "$ICON_DIR"
 cp desktop/icon.png "$ICON_DIR/colonia-zero.png"
 
+# Atalho e comando antigos (de outra instalação) ficam guardados uma vez, para voltar se precisar
+for f in "$BIN" "$DESKTOP_FILE"; do
+  if [[ -f "$f" && ! -f "$BASE/atalho-original/$(basename "$f")" ]] && ! grep -q "instalar-linux.sh" "$f" 2>/dev/null; then
+    mkdir -p "$BASE/atalho-original"
+    cp -p "$f" "$BASE/atalho-original/"
+  fi
+done
+
 cat > "$BIN" <<SH
 #!/usr/bin/env bash
 # Abre o Colônia Zero (app de PC). Gerado por desktop/instalar-linux.sh.
@@ -95,6 +104,10 @@ flags=()
 if [[ -n "\${WAYLAND_DISPLAY:-}" ]]; then
   flags+=(--ozone-platform=wayland --enable-wayland-ime)
 fi
+# Sem a sessão gráfica (raro): avisa no log em vez de falhar calado
+if [[ -z "\${WAYLAND_DISPLAY:-}" && -z "\${DISPLAY:-}" ]]; then
+  echo "colonia-zero: sem DISPLAY nem WAYLAND_DISPLAY" >>"\$LOG"
+fi
 if [[ "\${1:-}" == "--log" ]]; then
   shift
   exec "\$ELECTRON" "\${flags[@]}" "\$APP" "\$@"
@@ -110,10 +123,10 @@ Type=Application
 Name=Colônia Zero
 GenericName=Simulador de sociedades
 Comment=Simulações de cooperação, economia, domínio, debate e política com bichinhos e IAs
-Exec=$BIN %U
+Exec=$BIN
 Icon=colonia-zero
 Terminal=false
-Categories=Game;Simulation;Education;
+Categories=Game;Simulation;
 Keywords=colonia;colônia;zero;simulação;simulacao;jogo;teoria dos jogos;ia;
 StartupNotify=true
 StartupWMClass=colonia-zero
@@ -122,6 +135,7 @@ DESK
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database -q "$DATA/applications" || true
 command -v gtk-update-icon-cache >/dev/null 2>&1 && gtk-update-icon-cache -q -t "$DATA/icons/hicolor" 2>/dev/null || true
 
+# A versão que o atalho abre continua aberta até o usuário fechar; a próxima abertura já é a nova
 echo "Instalado: $(cat "$APP/versao.txt")"
 echo "Atalho: $DESKTOP_FILE"
 echo "Voltar à versão anterior: $REPO/desktop/instalar-linux.sh --voltar"
