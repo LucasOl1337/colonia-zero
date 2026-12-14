@@ -16,7 +16,11 @@ import { CreatureFactory, type CreatureVisual } from './creatureFactory';
 import { createIslandDiorama, type IslandBundle } from './island';
 import { createProceduralTextures, type TextureBundle } from './textures';
 
-export type CameraMode = 'overview' | 'closeup' | 'top' | 'cinema';
+/** overview = ilha (câmera livre), top = vista de cima, closeup = um encontro, cinema = órbita, follow = segue um agente. */
+export type CameraMode = 'overview' | 'closeup' | 'top' | 'cinema' | 'follow';
+
+/** Qualidade gráfica: baixa desliga sombra e reduz a resolução (PCs mais fracos). */
+export type GraphicsQuality = 'baixa' | 'media' | 'alta';
 
 /**
  * Tom visual de um aviso flutuante; vira a classe `.floating-callout.tone-<tom>`.
@@ -150,6 +154,11 @@ export class World3DController {
   private cinemaTime = 0;
   private cinemaPos = new THREE.Vector3();
   private cinemaTarget = new THREE.Vector3();
+  private followAgentId: number | null = null;
+  private followOffset = new THREE.Vector3(0, 5.4, 8.2);
+  private followPos = new THREE.Vector3();
+  private sun!: THREE.DirectionalLight;
+  private quality: GraphicsQuality = 'alta';
 
   private raycaster = new THREE.Raycaster();
   private pointerDownPos = { x: 0, y: 0 };
@@ -165,6 +174,8 @@ export class World3DController {
   private tmpColor = new THREE.Color();
 
   public onSelectAgent?: (agentId: number | null) => void;
+  /** A câmera saiu sozinha de um modo (arrasto na órbita, agente seguido que morreu). */
+  public onCameraModeChange?: (mode: CameraMode) => void;
   public onCalloutsUpdate?: (callouts: FloatingCallout[], closeup: CloseupHudData | null) => void;
 
   constructor(container: HTMLElement) {
@@ -212,7 +223,12 @@ export class World3DController {
       this.isTransitioningCamera = false;
       if (this.cameraMode === 'cinema') {
         this.cameraMode = 'overview';
+        this.onCameraModeChange?.('overview');
       }
+      // Seguindo um agente: arrastar só muda o ângulo; a câmera continua indo atrás dele
+    });
+    this.controls.addEventListener('end', () => {
+      this.followEntering = 0;
     });
 
     // Warm three-point daylight diorama lighting
@@ -233,6 +249,7 @@ export class World3DController {
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.02;
     this.scene.add(sun);
+    this.sun = sun;
 
     const rim = new THREE.DirectionalLight(0xaad8ff, 0.65);
     rim.position.set(-18, 12, -16);
@@ -312,9 +329,60 @@ export class World3DController {
     }
   }
 
+  /** Agente que a câmera "follow" acompanha (sem agente: o selecionado). */
+  public setFollowAgent(agentId: number | null): void {
+    this.followAgentId = agentId;
+  }
+
+  public getFollowAgent(): number | null {
+    return this.followAgentId;
+  }
+
+  public setQuality(q: GraphicsQuality): void {
+    this.quality = q;
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(q === 'baixa' ? Math.min(dpr, 0.85) : q === 'media' ? Math.min(dpr, 1.25) : Math.min(dpr, 2));
+    const shadows = q !== 'baixa';
+    if (this.renderer.shadowMap.enabled !== shadows) {
+      this.renderer.shadowMap.enabled = shadows;
+      this.sun.castShadow = shadows;
+      // Materiais precisam recompilar quando a sombra liga ou desliga
+      this.scene.traverse((o) => {
+        const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+        if (Array.isArray(mat)) mat.forEach((m) => (m.needsUpdate = true));
+        else if (mat) mat.needsUpdate = true;
+      });
+    }
+    const size = q === 'alta' ? 2048 : 1024;
+    if (shadows && this.sun.shadow.mapSize.x !== size) {
+      this.sun.shadow.mapSize.set(size, size);
+      this.sun.shadow.map?.dispose();
+      this.sun.shadow.map = null as unknown as THREE.WebGLRenderTarget;
+    }
+    this.handleResize();
+  }
+
+  public getQuality(): GraphicsQuality {
+    return this.quality;
+  }
+
+  /** Pausa o desenho da cena (lote rápido sem render); a simulação continua no motor. */
+  public setRenderPaused(paused: boolean): void {
+    this.renderPaused = paused;
+  }
+
+  private renderPaused = false;
+
   public setCameraMode(mode: CameraMode): void {
     const wasCinema = this.cameraMode === 'cinema';
     this.cameraMode = mode;
+    if (mode === 'follow') {
+      if (this.followAgentId === null) this.followAgentId = this.selectedAgentId;
+      this.followOffset.set(0, 5.4, 8.2);
+      this.followEntering = 1.4;
+      this.isTransitioningCamera = false;
+      return;
+    }
     if (mode === 'overview') {
       this.desiredCamPos.set(0, 21.5, 31.5);
       this.desiredTarget.set(0, -1.2, 0.6);
@@ -392,7 +460,7 @@ export class World3DController {
     return frame?.snapshot.government?.leaderAgentId ?? null;
   }
 
-  public syncInitialAgents(agents: AgentState[], species: SpeciesConfig[]): void {
+  public syncInitialAgents(agents: AgentState[], species: SpeciesConfig[], spotOwners?: Array<string | null>): void {
     this.speciesMap = new Map(species.map((s) => [s.id, s]));
     this.clearCreatures();
     this.currentFrame = null;
@@ -431,7 +499,12 @@ export class World3DController {
       spot.itemLeft.scale.setScalar(1);
       spot.itemRight.scale.setScalar(1);
     }
-    this.island.setSpotOwners([], false);
+    this.island.setSpotOwners(
+      this.currentScenario === 'territory' && spotOwners
+        ? spotOwners.map((owner) => (owner ? (this.speciesMap.get(owner)?.color ?? null) : null))
+        : [],
+      false,
+    );
     this.leaderAgentId = this.findLeaderId(agents);
     const leader = this.leaderAgentId !== null ? agents.find((a) => a.id === this.leaderAgentId) : undefined;
     this.island.setPalaceColor(leader ? (this.speciesMap.get(leader.speciesId)?.color ?? null) : null);
@@ -1030,6 +1103,37 @@ export class World3DController {
     this.onCalloutsUpdate(callouts, closeup);
   }
 
+  /** Vai atrás do agente seguido mantendo o ângulo que o usuário escolheu. */
+  private updateFollowCamera(dt: number): void {
+    const id = this.followAgentId ?? this.selectedAgentId;
+    const track = id !== null ? this.agentTracks.get(id) : undefined;
+    if (!track) {
+      // Agente morreu ou saiu: volta para a ilha
+      this.followAgentId = null;
+      this.setCameraMode('overview');
+      this.onCameraModeChange?.('overview');
+      return;
+    }
+    track.visual.root.getWorldPosition(this.tmpVec);
+    this.tmpVec.y += 0.5;
+    if (this.followEntering > 0) {
+      // Entrada: aproxima até ficar atrás do agente
+      this.followEntering -= dt;
+      const k = 1 - Math.exp(-dt * 3.5);
+      this.followPos.copy(this.tmpVec).add(this.followOffset);
+      this.controls.target.lerp(this.tmpVec, k);
+      this.camera.position.lerp(this.followPos, k);
+      return;
+    }
+    // Depois só acompanha o deslocamento: girar e dar zoom continuam livres
+    const k = 1 - Math.exp(-dt * 5);
+    this.followPos.copy(this.tmpVec).sub(this.controls.target).multiplyScalar(k);
+    this.controls.target.add(this.followPos);
+    this.camera.position.add(this.followPos);
+  }
+
+  private followEntering = 0;
+
   /** Órbita lenta e contínua para gravação: raio e altura "respiram" devagar. */
   private updateCinemaCamera(dt: number): void {
     this.cinemaTime += dt;
@@ -1058,9 +1162,13 @@ export class World3DController {
     }
     this.island.update(this.elapsed);
 
+    if (this.renderPaused) return;
+
     // Camera transitions / cinema slow orbit
     if (this.cameraMode === 'cinema') {
       this.updateCinemaCamera(dt);
+    } else if (this.cameraMode === 'follow') {
+      this.updateFollowCamera(dt);
     } else if (this.isTransitioningCamera) {
       this.camera.position.lerp(this.desiredCamPos, 0.075);
       this.controls.target.lerp(this.desiredTarget, 0.085);

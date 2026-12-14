@@ -129,7 +129,10 @@ export function sanitizeConfig(raw: unknown, fallbackAi: AiPrefs = DEFAULT_AI): 
   if (routerId) ai.routerId = routerId;
   const name = typeof src.name === 'string' && src.name.trim() ? src.name.trim() : 'Cenário importado';
   const presetId = typeof src.presetId === 'string' ? src.presetId : typeof src.id === 'string' ? src.id : 'importado';
-  return { presetId, name, rules, species, ai };
+  const gensRaw = typeof src.generations === 'number' ? src.generations : src.recommendedGenerations;
+  const out: SimConfig = { presetId, name, rules, species, ai };
+  if (typeof gensRaw === 'number' && Number.isFinite(gensRaw) && gensRaw > 0) out.generations = clampGenerations(gensRaw);
+  return out;
 }
 
 export function loadLastConfig(): SimConfig | null {
@@ -189,7 +192,7 @@ export function saveCustomScenario(config: SimConfig, meta: { name: string; tagl
     category: 'meus',
     rules: structuredClone(config.rules),
     species: structuredClone(config.species),
-    recommendedGenerations: existing?.recommendedGenerations ?? 100,
+    recommendedGenerations: config.generations ?? existing?.recommendedGenerations ?? 100,
     custom: true,
   };
   const next = existing ? list.map((p) => (p.id === existing.id ? preset : p)) : [...list, preset];
@@ -226,5 +229,12 @@ export function configFromPreset(preset: PresetConfig, ai: AiPrefs): SimConfig {
     rules: normalizeRules(structuredClone(preset.rules)),
     species: structuredClone(preset.species),
     ai: structuredClone(ai),
+    generations: preset.recommendedGenerations,
   };
+}
+
+export const MAX_GENERATIONS = 100_000;
+
+export function clampGenerations(n: number): number {
+  return Math.min(MAX_GENERATIONS, Math.max(1, Math.round(n)));
 }

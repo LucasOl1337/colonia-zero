@@ -11,7 +11,23 @@ import sys
 from pathlib import Path
 
 
+def die_with_parent() -> None:
+    """No Linux, este processo (e o agy que ele vira via exec) morre junto com o app que o abriu."""
+    try:
+        import ctypes
+        import signal
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        PR_SET_PDEATHSIG = 1
+        libc.prctl(PR_SET_PDEATHSIG, signal.SIGTERM)
+        if os.getppid() == 1:
+            sys.exit(0)
+    except Exception:
+        pass
+
+
 def main() -> None:
+    die_with_parent()
     extra = sys.argv[1:]
     agyacc = Path.home() / ".local/libexec/agyacc/agyacc.py"
     if agyacc.exists():

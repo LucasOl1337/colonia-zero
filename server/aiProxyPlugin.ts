@@ -187,6 +187,26 @@ interface Unit {
   items: AiDecisionRequestItem[];
 }
 
+/**
+ * Cache de decisões: a mesma situação para o mesmo personagem, modelo e personalidade
+ * reaproveita a resposta (rodar de novo ou repetir a semente fica rápido e barato).
+ * Fica na memória do servidor do app; some ao fechar.
+ */
+const DECISION_CACHE_MAX = 4000;
+const decisionCache = new Map<string, { choice?: string; say: string; persuaded?: number }>();
+
+function decisionCacheKey(model: string, item: AiDecisionRequestItem): string {
+  return [model, item.speciesId, item.temperature, item.systemPrompt, item.dedupKey, item.situation].join('\u0001');
+}
+
+function rememberDecision(key: string, value: { choice?: string; say: string; persuaded?: number }): void {
+  if (decisionCache.size >= DECISION_CACHE_MAX) {
+    const first = decisionCache.keys().next().value;
+    if (first !== undefined) decisionCache.delete(first);
+  }
+  decisionCache.set(key, value);
+}
+
 interface ParsedAnswer {
   choice: string;
   say: string;
@@ -315,10 +335,29 @@ async function decideItems(
 ): Promise<{ results: AiDecisionResult[]; meta: AiBatchMeta }> {
   const startedAt = Date.now();
 
+  const results: AiDecisionResult[] = [];
+  let cached = 0;
+
   // 1. Situações iguais para o mesmo personagem e modelo viram uma pergunta só
+  //    (e as que já foram respondidas antes saem do cache, sem chamar o modelo)
   const units = new Map<string, Unit>();
   for (const item of items) {
     const model = resolveModelId(item.model || fallbackModel, catalog);
+    const hit = model ? decisionCache.get(decisionCacheKey(model, item)) : undefined;
+    if (hit) {
+      cached += 1;
+      results.push({
+        requestId: item.requestId,
+        choice: hit.choice,
+        action: hit.choice === 'cooperate' || hit.choice === 'defect' ? hit.choice : undefined,
+        thought: hit.say,
+        persuaded: hit.persuaded,
+        model,
+        usedFallback: false,
+        cached: true,
+      });
+      continue;
+    }
     const key = `${model}|${item.speciesId}|${item.dedupKey}`;
     const unit = units.get(key);
     if (unit) unit.items.push(item);
@@ -334,7 +373,6 @@ async function decideItems(
     else groups.set(key, [unit]);
   }
 
-  const results: AiDecisionResult[] = [];
   const tasks: Record<'router' | 'agy' | 'grok', Array<() => Promise<void>>> = { router: [], agy: [], grok: [] };
   let calls = 0;
   let failed = 0;
@@ -393,6 +431,11 @@ async function decideItems(
           }
           const action =
             answer.choice === 'cooperate' || answer.choice === 'defect' ? answer.choice : undefined;
+          rememberDecision(decisionCacheKey(model, unit.rep), {
+            choice: answer.choice,
+            say: answer.say || 'Decisão tomada.',
+            persuaded: answer.persuaded,
+          });
           for (const item of unit.items) {
             results.push({
               requestId: item.requestId,
@@ -417,7 +460,7 @@ async function decideItems(
 
   return {
     results,
-    meta: { situations: items.length, unique: units.size, calls, failed, ms: Date.now() - startedAt },
+    meta: { situations: items.length, unique: units.size, calls, failed, cached, ms: Date.now() - startedAt },
   };
 }
 
@@ -528,7 +571,7 @@ function attachMiddleware(middlewares: Middlewares) {
         }>(req);
         const items = Array.isArray(body.items) ? body.items : [];
         if (items.length === 0) {
-          sendJson(res, 200, { results: [], meta: { situations: 0, unique: 0, calls: 0, failed: 0, ms: 0 } });
+          sendJson(res, 200, { results: [], meta: { situations: 0, unique: 0, calls: 0, failed: 0, cached: 0, ms: 0 } });
           return;
         }
         const catalog = await loadCatalog(body.router, false);

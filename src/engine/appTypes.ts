@@ -32,6 +32,8 @@ export interface SimConfig {
   ai: AiPrefs;
   /** A semente em `rules.seed` foi sorteada pelo app (não escolhida): repetir a run usa ela uma vez só. */
   seedAuto?: boolean;
+  /** Duração planejada em gerações (o relógio pausa ao chegar, se a configuração mandar). */
+  generations?: number;
 }
 
 /** Snapshot enxuto guardado no histórico (sem os pensamentos de IA, que ficam em `thoughts`). */

@@ -31,4 +31,13 @@ export class SeededRandom {
     }
     return items;
   }
+
+  /** Estado interno, para salvar e retomar a mesma sequência. */
+  getState(): number {
+    return this.state >>> 0;
+  }
+
+  setState(state: number): void {
+    this.state = state >>> 0;
+  }
 }

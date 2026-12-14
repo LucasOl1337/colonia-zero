@@ -409,6 +409,8 @@ export interface AiDecisionRequestItem {
 
 export interface AiDecisionResult {
   requestId: string;
+  /** Resposta reaproveitada do cache do servidor. */
+  cached?: boolean;
   /** Id da opção escolhida. */
   choice?: string;
   /** Compatibilidade: jogada direta, quando o decisor já devolve a ação. */
@@ -484,4 +486,22 @@ export interface BatchSummary {
   avgFinalConviction: number;
   avgConversions: number;
   avgTop10Share: number;
+}
+
+/** Estado salvo do motor (versão 1): continua a simulação exatamente de onde parou. */
+export interface EngineSaveState {
+  version: 1;
+  rules: SimulationRules;
+  species: SpeciesConfig[];
+  agents: AgentState[];
+  generation: number;
+  history: GenerationSnapshot[];
+  spotOwners: Array<string | null>;
+  government: GovernmentState | null;
+  nextAgentId: number;
+  rngState: number;
+  publicCapital: number;
+  publicBoost: number;
+  termStartWealth: Array<[number, number]>;
+  dominanceAnnounced: string | null;
 }

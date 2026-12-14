@@ -57,14 +57,26 @@ function saveWindowState() {
   }
 }
 
-function picturesDir() {
-  let base;
+/**
+ * Pasta do usuário (XDG): lê ~/.config/user-dirs.dirs como o desktop faz. Sem ela, ou se apontar
+ * para a própria home, usa o nome padrão (Pictures, Documents, Videos).
+ */
+function userDir(key, fallback) {
+  const home = homedir();
+  let dir = '';
   try {
-    base = app.getPath('pictures');
+    const txt = readFileSync(join(home, '.config', 'user-dirs.dirs'), 'utf8');
+    const m = txt.match(new RegExp(`^XDG_${key}_DIR="([^"]*)"`, 'm'));
+    if (m) dir = m[1].replace(/^\$HOME/, home);
   } catch {
-    base = join(homedir(), 'Pictures');
+    // sem user-dirs
   }
-  const dir = join(base, 'Colonia Zero');
+  if (!dir || dir.replace(/\/+$/, '') === home) dir = join(home, fallback);
+  return dir;
+}
+
+function picturesDir() {
+  const dir = join(userDir('PICTURES', 'Pictures'), 'Colonia Zero');
   mkdirSync(dir, { recursive: true });
   return dir;
 }
@@ -86,6 +98,19 @@ function slug(raw) {
   );
 }
 
+function documentsDir() {
+  const dir = join(userDir('DOCUMENTS', 'Documents'), 'Colonia Zero');
+  mkdirSync(dir, { recursive: true });
+  return dir;
+}
+
+/** Nome de arquivo vindo do jogo: só o nome, sem pasta, com extensão conhecida. */
+function safeFileName(raw) {
+  const name = String(raw || '').split(/[\\/]/).pop() || '';
+  const clean = name.replace(/[^\p{L}\p{N}._ -]+/gu, '-').replace(/^\.+/, '').slice(0, 120);
+  return /\.(json|csv|txt|srt)$/i.test(clean) ? clean : `${clean || 'colonia-zero'}.json`;
+}
+
 async function captureWindow(name) {
   if (!win || win.isDestroyed()) throw new Error('janela fechada');
   const image = await win.webContents.capturePage();
@@ -95,8 +120,18 @@ async function captureWindow(name) {
 }
 
 ipcMain.handle('cz:capturar', async (_event, name) => captureWindow(name));
+ipcMain.handle('cz:salvar-arquivo', async (_event, name, content) => {
+  const file = join(documentsDir(), safeFileName(name));
+  writeFileSync(file, String(content ?? ''), 'utf8');
+  return file;
+});
 ipcMain.handle('cz:abrir-pasta', async (_event, kind) => {
-  const dir = kind === 'videos' ? join(homedir(), existsSync(join(homedir(), 'Vídeos')) ? 'Vídeos' : 'Videos', 'Colonia Zero') : picturesDir();
+  const dir =
+    kind === 'videos'
+      ? join(userDir('VIDEOS', 'Videos'), 'Colonia Zero')
+      : kind === 'saves'
+        ? documentsDir()
+        : picturesDir();
   mkdirSync(dir, { recursive: true });
   return shell.openPath(dir);
 });
@@ -167,7 +202,8 @@ function createWindow(url) {
     } else if (input.key === 'F12' || (ctrl && input.shift && input.key.toLowerCase() === 'i')) {
       win.webContents.toggleDevTools();
       e.preventDefault();
-    } else if (input.key === 'F5' || (ctrl && input.key.toLowerCase() === 'r' && !input.shift)) {
+    } else if (ctrl && input.shift && input.key.toLowerCase() === 'r') {
+      // Recarregar a interface (F5 fica para o salvamento rápido do jogo)
       win.webContents.reload();
       e.preventDefault();
     } else if (ctrl && (input.key === '=' || input.key === '+')) {

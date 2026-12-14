@@ -3,20 +3,30 @@ import {
   Bot,
   Camera,
   ChevronRight,
+  ChevronsRight,
   Clapperboard,
+  Crosshair,
+  Download,
   Eye,
   EyeOff,
   FastForward,
   FlaskConical,
+  FolderOpen,
   History,
+  ImageDown,
+  Keyboard,
   Pause,
   Play,
   Plus,
   RotateCcw,
+  Save,
+  ScrollText,
+  Settings,
   Settings2,
   SlidersHorizontal,
   StepForward,
   Users,
+  Zap,
 } from 'lucide-react';
 import { AiTab } from './components/AiTab';
 import { BatchLabTab } from './components/BatchLabTab';
@@ -27,13 +37,26 @@ import { RulesTab } from './components/RulesTab';
 import { SetupWizard } from './components/SetupWizard';
 import { SpeciesTab } from './components/SpeciesTab';
 import { VideoStudio } from './components/VideoStudio';
+import { EventLogPanel, HelpOverlay, SettingsModal, eventsToCsv } from './components/GameOverlays';
+import { buildSave, parseSave, quickLoadText, quickSave, saveToJson } from './engine/saveState';
+import { configureSound, playCue } from './engine/sound';
+import {
+  loadSettings,
+  MAX_SPEED,
+  nextSpeed,
+  saveSettings,
+  SPEED_OPTIONS,
+  speedLabel,
+  type GameSettings,
+  type SpeedOption,
+} from './engine/settings';
 import { fetchAiStatus, OFFLINE_AI_STATUS, requestAiDecisions } from './engine/aiClient';
 import { AI_FAMILY_DEFAULT_MODEL, type AiBatchMeta, type AiStatus } from './engine/aiModels';
 import type { RunRecord, SimConfig, VideoOverlayState } from './engine/appTypes';
 import { configFromPreset, loadLastConfig, saveLastConfig } from './engine/configStore';
 import { governmentLine, mainMetric, metricValue } from './engine/metrics';
 import { PRESETS } from './engine/presets';
-import { appendToRun, createRunRecord, getRun, saveRun, youtubePackage } from './engine/runHistory';
+import { appendToRun, createRunRecord, getRun, pluralTime, runToCsv, runToJson, saveRun, youtubePackage } from './engine/runHistory';
 import { narrationAt } from './engine/narration';
 import { SCENARIO_INFO } from './engine/scenarios';
 import { SimulationEngine } from './engine/simulator';
@@ -54,7 +77,55 @@ import {
 } from './scene/worldController';
 
 type SidebarTab = 'species' | 'rules' | 'batch' | 'ai';
-type SpeedOption = 0.5 | 1 | 2 | 5 | 20;
+
+/** Ponte do app de PC (desktop/preload.cjs); no navegador não existe. */
+interface DesktopBridge {
+  isDesktop: true;
+  capturar: (nome: string) => Promise<string>;
+  abrirPasta: (tipo: 'prints' | 'videos' | 'saves') => Promise<string>;
+  salvarArquivo: (nome: string, conteudo: string) => Promise<string>;
+  telaCheia: () => Promise<boolean>;
+  versao: () => Promise<string>;
+}
+const desktop = (): DesktopBridge | undefined => (window as unknown as { coloniaDesktop?: DesktopBridge }).coloniaDesktop;
+
+function downloadText(filename: string, text: string, mime: string): void {
+  const blob = new Blob([text], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function fileSlug(raw: string): string {
+  return (
+    raw
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'colonia-zero'
+  );
+}
+
+function fileStamp(d = new Date()): string {
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+}
+
+const CAMERA_CYCLE: CameraMode[] = ['overview', 'top', 'cinema', 'follow', 'closeup'];
+const CAMERA_LABEL: Record<CameraMode, string> = {
+  overview: 'Ilha (livre)',
+  top: 'Vista de cima',
+  cinema: 'Órbita',
+  follow: 'Seguindo agente',
+  closeup: 'Close no encontro',
+};
 
 const FALLBACK_PRESET = PRESETS.find((p) => p.id === 'mundo-4') || PRESETS[0];
 
@@ -86,8 +157,23 @@ export function App() {
   const [videoOpen, setVideoOpen] = useState(false);
   const [historyRefresh, setHistoryRefresh] = useState(0);
 
+  const [settings, setSettings] = useState<GameSettings>(loadSettings);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [eventLogOpen, setEventLogOpen] = useState(false);
+  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [toast, setToast] = useState<{ text: string; tone: 'ok' | 'err'; path?: string } | null>(null);
+  const toastTimerRef = useRef<number | undefined>(undefined);
+  const [appVersion, setAppVersion] = useState<string | undefined>(undefined);
+  const [targetGenerations, setTargetGenerations] = useState<number>(boot.generations ?? 120);
+  /** Pulo de várias gerações em andamento (Avançar N / lote rápido). */
+  const [fastRun, setFastRun] = useState<{ done: number; total: number; ai: boolean } | null>(null);
+  const fastRunRef = useRef<{ cancel: boolean } | null>(null);
+  const [aiWaitStart, setAiWaitStart] = useState<number | null>(null);
+  const [aiWaitNow, setAiWaitNow] = useState(0);
+
   const [isPlaying, setIsPlaying] = useState(false);
-  const [speed, setSpeed] = useState<SpeedOption>(1);
+  const [speed, setSpeed] = useState<SpeedOption>(() => loadSettings().startSpeed);
   const [cameraMode, setCameraMode] = useState<CameraMode>('overview');
   const [activeTab, setActiveTab] = useState<SidebarTab>('species');
   const [panelOpen, setPanelOpen] = useState(true);
@@ -138,6 +224,14 @@ export function App() {
 
   const isPlayingRef = useRef(isPlaying);
   const speedRef = useRef(speed);
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const targetGenRef = useRef(targetGenerations);
+  targetGenRef.current = targetGenerations;
+  const endPausedRef = useRef(false);
+  const pendingSceneFrameRef = useRef<GenerationFrame | null>(null);
+  const cameraModeRef = useRef<CameraMode>('overview');
+  const selectedAgentRef = useRef<AgentState | null>(null);
   const liveLlmRef = useRef(liveLlmEnabled);
   const defaultModelRef = useRef(defaultAiModel);
   const routerIdRef = useRef(routerId);
@@ -153,6 +247,8 @@ export function App() {
 
   isPlayingRef.current = isPlaying;
   speedRef.current = speed;
+  cameraModeRef.current = cameraMode;
+  selectedAgentRef.current = selectedAgent;
   videoOpenRef.current = videoOpen;
   liveLlmRef.current = liveLlmEnabled;
   defaultModelRef.current = defaultAiModel;
@@ -172,9 +268,16 @@ export function App() {
       rules: structuredClone(rulesRef.current),
       species: structuredClone(speciesRef.current),
       ai: { enabled: liveLlmRef.current, defaultModel: defaultModelRef.current, routerId: routerIdRef.current },
+      generations: targetGenRef.current,
     }),
     [],
   );
+
+  const showToast = useCallback((text: string, tone: 'ok' | 'err' = 'ok', path?: string) => {
+    setToast({ text, tone, path });
+    window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), tone === 'err' ? 6500 : 4200);
+  }, []);
 
   const refreshAi = useCallback(async () => {
     try {
@@ -241,7 +344,9 @@ export function App() {
 
   const showEvents = useCallback((list: WorldEvent[]) => {
     if (list.length === 0) return;
-    setEvents((prev) => [...prev, ...list].slice(-40));
+    setEvents((prev) => [...prev, ...list].slice(-400));
+    const loud = list.find((e) => e.kind === 'domination' || e.kind === 'consensus' || e.kind === 'coup') ?? list[0];
+    playCue(loud.kind);
     const top = list.find((e) => e.kind === 'domination' || e.kind === 'consensus' || e.kind === 'coup') ?? list[list.length - 1];
     setBanner(top);
     window.clearTimeout(bannerTimerRef.current);
@@ -253,6 +358,18 @@ export function App() {
       setIsPlaying(false);
     }
   }, []);
+
+  /** Chegou na duração planejada: pausa uma vez (dá para continuar dando play). */
+  const checkPlannedEnd = (gen: number) => {
+    if (!settingsRef.current.pauseAtEnd || endPausedRef.current) return;
+    if (gen < targetGenRef.current) return;
+    endPausedRef.current = true;
+    if (isPlayingRef.current) {
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      playCue('end');
+    }
+  };
 
   // Mount Three.js World3DController once
   useEffect(() => {
@@ -273,9 +390,11 @@ export function App() {
       };
 
       world.onCalloutsUpdate = (nextCallouts, nextCloseup) => {
-        setCallouts(nextCallouts);
+        setCallouts(settingsRef.current.callouts ? nextCallouts : []);
         setCloseupData(nextCloseup);
       };
+      world.onCameraModeChange = (mode) => setCameraMode(mode);
+      world.setQuality(settingsRef.current.quality);
 
       world.configureWorld(rulesRef.current.foodSpots, rulesRef.current.scenario, speciesRef.current, rulesRef.current.vocab);
       world.syncInitialAgents(engineRef.current.agents, speciesRef.current);
@@ -320,6 +439,7 @@ export function App() {
         isPlayingRef.current = false;
         setIsPlaying(false);
       }
+      checkPlannedEnd(frame.generation);
     },
     [recordFrame, showEvents, syncAfterStep],
   );
@@ -327,7 +447,13 @@ export function App() {
   const runAiStep = (eng: SimulationEngine) => {
     const epoch = epochRef.current;
     const promise = eng.stepGenerationAsync(async (items) => {
-      const { results, meta } = await requestAiDecisions(items, defaultModelRef.current, routerIdRef.current);
+      const st = settingsRef.current;
+      const sent = st.fastAi ? items.map((it) => ({ ...it, model: st.fastAiModel })) : items;
+      const { results, meta } = await requestAiDecisions(
+        sent,
+        st.fastAi ? st.fastAiModel : defaultModelRef.current,
+        routerIdRef.current,
+      );
       if (epoch === epochRef.current) {
         if (meta) setLastBatch(meta);
         const failed = results.filter((r) => r.usedFallback).length;
@@ -430,10 +556,18 @@ export function App() {
       const spd = speedRef.current;
       const eng = engineRef.current;
 
+      // Fim planejado: abaixo dele a pausa está "armada"; passou sem pausar (motor trocado no meio), pausa agora
+      if (eng.generation < targetGenRef.current) endPausedRef.current = false;
+      else if (settingsRef.current.pauseAtEnd && !endPausedRef.current) {
+        checkPlannedEnd(eng.generation);
+        return;
+      }
+
       if (spd >= 20 && !hasLiveAi() && !prefetchRef.current && !(videoOpenRef.current && narrationRef.current)) {
-        // Turbo: 4 gerações por quadro
+        // Turbo (20×): 4 gerações por quadro. Máxima: quantas couberem em ~12 ms de cada quadro.
         let lastFrame: GenerationFrame | null = null;
-        for (let i = 0; i < 4; i++) {
+        const budgetEnd = performance.now() + (spd >= MAX_SPEED ? 12 : 0);
+        for (let i = 0; spd >= MAX_SPEED ? i < 400 && (i < 1 || performance.now() < budgetEnd) : i < 4; i++) {
           if (eng.agents.length === 0) break;
           lastFrame = eng.stepGenerationSync();
           recordFrame(lastFrame);
@@ -441,6 +575,8 @@ export function App() {
             showEvents(lastFrame.events);
             if (!isPlayingRef.current) break;
           }
+          checkPlannedEnd(lastFrame.generation);
+          if (!isPlayingRef.current) break;
         }
         if (lastFrame) {
           worldRef.current?.applyGenerationFrame(lastFrame, speciesRef.current, true);
@@ -499,6 +635,14 @@ export function App() {
       setAiError(null);
       setSelectedAgent(null);
       setCallouts([]);
+      endPausedRef.current = false;
+      if (fastRunRef.current) fastRunRef.current.cancel = true;
+      worldRef.current?.setFollowAgent(null);
+      if (cameraModeRef.current === 'follow') {
+        cameraModeRef.current = 'overview';
+        setCameraMode('overview');
+        worldRef.current?.setCameraMode('overview');
+      }
     },
     [persistRun],
   );
@@ -511,6 +655,9 @@ export function App() {
       if (config.seedAuto) delete nextRules.seed;
       config = { ...config, rules: nextRules, seedAuto: undefined };
       const nextSpecies = structuredClone(config.species);
+      const gens = config.generations ?? PRESETS.find((p) => p.id === config.presetId)?.recommendedGenerations ?? 120;
+      setTargetGenerations(gens);
+      targetGenRef.current = gens;
       setPresetId(config.presetId);
       setSimName(config.name);
       setRules(nextRules);
@@ -641,33 +788,360 @@ export function App() {
     setVideoOpen(true);
   };
 
-  // Keyboard shortcuts
+  // ---------- Qualidade de vida: avançar N, lote, salvar/carregar, print, exportar ----------
+
+  /**
+   * Avança `n` gerações de uma vez. Sem IA ao vivo roda em blocos sem animar (lote rápido);
+   * com IA, uma geração por vez mostrando o progresso. `render=false` congela a cena durante o pulo.
+   */
+  const fastForward = useCallback(
+    async (n: number, render = true) => {
+      if (fastRunRef.current || n <= 0) return;
+      const token = { cancel: false };
+      fastRunRef.current = token;
+      isPlayingRef.current = false;
+      setIsPlaying(false);
+      const epoch = epochRef.current;
+      const live = hasLiveAi() || Boolean(prefetchRef.current);
+      setFastRun({ done: 0, total: n, ai: live });
+      if (!render) worldRef.current?.setRenderPaused(true);
+      const t0 = performance.now();
+      let done = 0;
+      try {
+        if (live) {
+          for (; done < n && !token.cancel; done++) {
+            if (engineRef.current.agents.length === 0) break;
+            await advanceOneGeneration(true);
+            if (epoch !== epochRef.current) return;
+            setFastRun({ done: done + 1, total: n, ai: true });
+          }
+        } else {
+          const eng = engineRef.current;
+          let lastFrame: GenerationFrame | null = null;
+          while (done < n && !token.cancel && eng.agents.length > 0) {
+            const sliceEnd = performance.now() + 24;
+            while (done < n && eng.agents.length > 0 && performance.now() < sliceEnd) {
+              lastFrame = eng.stepGenerationSync();
+              recordFrame(lastFrame);
+              if (lastFrame.events.length > 0) {
+                setEvents((prev) => [...prev, ...lastFrame!.events].slice(-400));
+              }
+              done++;
+            }
+            setFastRun({ done, total: n, ai: false });
+            setGeneration(eng.generation);
+            // Devolve o controle ao navegador para a barra de progresso andar
+            await new Promise((ok) => setTimeout(ok, 0));
+            if (epoch !== epochRef.current) return;
+          }
+          if (lastFrame) {
+            if (render) worldRef.current?.applyGenerationFrame(lastFrame, speciesRef.current, true);
+            else pendingSceneFrameRef.current = lastFrame;
+            syncAfterStep(true);
+            const last = lastFrame.events.find((e) => e.kind === 'domination' || e.kind === 'consensus' || e.kind === 'coup');
+            if (last) showEvents([last]);
+          }
+        }
+      } finally {
+        if (fastRunRef.current === token) fastRunRef.current = null;
+        setFastRun(null);
+        if (!render) {
+          worldRef.current?.setRenderPaused(false);
+          const pending = pendingSceneFrameRef.current;
+          pendingSceneFrameRef.current = null;
+          if (pending && epoch === epochRef.current) {
+            worldRef.current?.applyGenerationFrame(pending, speciesRef.current, true);
+          }
+        }
+        void persistRun(true);
+        if (epoch === epochRef.current && done > 1) {
+          const secs = (performance.now() - t0) / 1000;
+          showToast(
+            `${done} ${pluralTime(rulesRef.current.vocab.timeLabel, done)} em ${secs < 10 ? secs.toFixed(1).replace('.', ',') : Math.round(secs)} s${token.cancel ? ' (interrompido)' : ''}.`,
+          );
+        }
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [advanceOneGeneration, persistRun, recordFrame, showEvents, showToast, syncAfterStep],
+  );
+
+  const cancelFastForward = () => {
+    if (fastRunRef.current) fastRunRef.current.cancel = true;
+  };
+
+  const runRemaining = () => {
+    const left = Math.max(1, targetGenRef.current - engineRef.current.generation);
+    void fastForward(left, false);
+  };
+
+  const saveName = () => `${fileSlug(simNameRef.current)}_${rulesRef.current.vocab.timeLabel.slice(0, 1).toLowerCase()}${engineRef.current.generation}_${fileStamp()}`;
+
+  /** Grava um arquivo: no app de PC vai direto para ~/Documentos/Colonia Zero; no navegador, download. */
+  const writeFile = useCallback(
+    async (filename: string, text: string, mime: string, label: string) => {
+      const bridge = desktop();
+      try {
+        if (bridge?.salvarArquivo) {
+          const path = await bridge.salvarArquivo(filename, text);
+          showToast(`${label} salvo em ${path.replace(/^\/home\/[^/]+/, '~')}`, 'ok', path);
+        } else {
+          downloadText(filename, text, mime);
+          showToast(`${label} baixado (${filename}).`);
+        }
+        playCue('save');
+      } catch (err) {
+        showToast(`Não deu para salvar: ${err instanceof Error ? err.message : String(err)}`, 'err');
+      }
+    },
+    [showToast],
+  );
+
+  const handleSaveState = useCallback(
+    async (toFile: boolean) => {
+      if (inflightRef.current || steppingAiRef.current) {
+        showToast('A IA está no meio de uma geração: espere ela terminar e salve de novo.', 'err');
+        return;
+      }
+      const save = buildSave(currentConfig(), engineRef.current, eventsRef.current);
+      if (!toFile) {
+        if (quickSave(save)) {
+          playCue('save');
+          showToast(`Estado salvo (F9 carrega): ${vocabTime()} ${engineRef.current.generation}.`);
+        } else showToast('Sem espaço para o salvamento rápido; use Ctrl+S (arquivo).', 'err');
+        return;
+      }
+      await writeFile(`${saveName()}.cz.json`, saveToJson(save), 'application/json', 'Estado');
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [currentConfig, showToast, writeFile],
+  );
+
+  const vocabTime = () => rulesRef.current.vocab.timeLabel;
+
+  const loadStateText = useCallback(
+    (text: string) => {
+      try {
+        const { save, engine } = parseSave(text);
+        const cfg = save.config;
+        // Aplica a configuração (zera tudo) e troca o motor pelo carregado
+        applyConfig({ ...cfg, rules: { ...cfg.rules } });
+        engineRef.current = engine;
+        usedSeedRef.current = cfg.rules.seed;
+        worldRef.current?.configureWorld(engine.rules.foodSpots, engine.rules.scenario, engine.speciesList, engine.rules.vocab);
+        worldRef.current?.syncInitialAgents(engine.agents, engine.speciesList, engine.spotOwners);
+        setGeneration(engine.generation);
+        setHistory([...engine.history]);
+        setEvents(save.events.slice(-400));
+        endPausedRef.current = engine.generation >= targetGenRef.current;
+        runRef.current = null;
+        setSetupOpen(false);
+        showToast(`Estado carregado: ${cfg.name} · ${engine.rules.vocab.timeLabel} ${engine.generation}.`);
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Não deu para carregar o estado.', 'err');
+      }
+    },
+    [applyConfig, showToast],
+  );
+
+  const loadFileRef = useRef<HTMLInputElement | null>(null);
+  const openStateFile = () => loadFileRef.current?.click();
+
+  const handleQuickLoad = useCallback(() => {
+    const text = quickLoadText();
+    if (!text) {
+      showToast('Nenhum salvamento rápido ainda (F5 salva).', 'err');
+      return;
+    }
+    loadStateText(text);
+  }, [loadStateText, showToast]);
+
+  const exportCurrentRun = useCallback(
+    async (kind: 'csv' | 'json') => {
+      const rec = runRef.current;
+      if (!rec) {
+        showToast('Rode pelo menos uma geração antes de exportar.', 'err');
+        return;
+      }
+      const base = `${fileSlug(rec.title)}_${fileStamp()}`;
+      if (kind === 'csv') await writeFile(`${base}.csv`, runToCsv(rec), 'text/csv;charset=utf-8', 'CSV');
+      else await writeFile(`${base}.json`, runToJson(rec), 'application/json', 'JSON');
+    },
+    [showToast, writeFile],
+  );
+
+  const takeScreenshot = useCallback(async () => {
+    playCue('shot');
+    const bridge = desktop();
+    try {
+      if (bridge?.capturar) {
+        const path = await bridge.capturar(`${simNameRef.current}-${engineRef.current.generation}`);
+        showToast(`Print salvo em ${path.replace(/^\/home\/[^/]+/, '~')}`, 'ok', path);
+        return;
+      }
+      const canvas = worldRef.current?.getCanvas();
+      if (!canvas) throw new Error('cena indisponível');
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${fileSlug(simNameRef.current)}_${fileStamp()}.png`;
+      a.click();
+      showToast('Print da cena baixado.');
+    } catch (err) {
+      showToast(`Print falhou: ${err instanceof Error ? err.message : String(err)}`, 'err');
+    }
+  }, [showToast]);
+
+  const cycleCamera = useCallback(() => {
+    const i = CAMERA_CYCLE.indexOf(cameraModeRef.current);
+    let next = CAMERA_CYCLE[(i + 1) % CAMERA_CYCLE.length];
+    if (next === 'follow' && !selectedAgentRef.current) next = CAMERA_CYCLE[(i + 2) % CAMERA_CYCLE.length];
+    handleCameraChange(next);
+    showToast(`Câmera: ${CAMERA_LABEL[next]}`);
+  }, [handleCameraChange, showToast]);
+
+  const followSelected = useCallback(() => {
+    const agent = selectedAgentRef.current;
+    if (!agent) {
+      showToast('Clique num bicho para escolher quem seguir.', 'err');
+      return;
+    }
+    worldRef.current?.setFollowAgent(agent.id);
+    handleCameraChange('follow');
+  }, [handleCameraChange, showToast]);
+
+  const updateSettings = useCallback((next: GameSettings) => {
+    setSettings(next);
+    saveSettings(next);
+  }, []);
+
+  // Keyboard shortcuts (lista completa na ajuda, tecla ?)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (e.key === 'Escape') {
+        if (helpOpen) setHelpOpen(false);
+        else if (settingsOpen) setSettingsOpen(false);
+        else if (fastRunRef.current) cancelFastForward();
+        else if (eventLogOpen) setEventLogOpen(false);
+        return;
+      }
       if (setupOpen || historyOpen) return;
-      if (e.code === 'Space') {
+      if (helpOpen || settingsOpen) {
+        if (e.key === '?') setHelpOpen(false);
+        return;
+      }
+      const k = e.key.toLowerCase();
+      if (ctrl && k === 's') {
         e.preventDefault();
+        void handleSaveState(true);
+        return;
+      }
+      if (ctrl && k === 'o') {
+        e.preventDefault();
+        openStateFile();
+        return;
+      }
+      if (ctrl || e.altKey) return;
+      if (e.key === 'F5') {
+        e.preventDefault();
+        void handleSaveState(false);
+      } else if (e.key === 'F9') {
+        e.preventDefault();
+        handleQuickLoad();
+      } else if (e.code === 'Space') {
+        e.preventDefault();
+        if (fastRunRef.current) return;
         setIsPlaying((p) => !p);
       } else if (e.code === 'ArrowRight') {
         e.preventDefault();
+        if (fastRunRef.current) return;
         setIsPlaying(false);
-        void advanceOneGeneration(false);
-      } else if (e.key === 'r' || e.key === 'R') {
+        if (e.shiftKey) void fastForward(settingsRef.current.advanceN, true);
+        else void advanceOneGeneration(false);
+      } else if (/^Digit[1-6]$/.test(e.code)) {
+        e.preventDefault();
+        setSpeed(SPEED_OPTIONS[Number(e.code.slice(5)) - 1]);
+      } else if (e.key === '+' || e.key === '=') {
+        setSpeed((v) => nextSpeed(v, 1));
+      } else if (e.key === '-' || e.key === '_') {
+        setSpeed((v) => nextSpeed(v, -1));
+      } else if (k === 'r') {
         e.preventDefault();
         resetWorld(rulesRef.current, speciesRef.current);
-      } else if (e.key === 'h' || e.key === 'H') {
+      } else if (k === 'h') {
         e.preventDefault();
         setCleanMode((c) => !c);
-      } else if (e.key === 'm' || e.key === 'M') {
+      } else if (k === 'm') {
         e.preventDefault();
         openSetup();
+      } else if (k === 'c') {
+        cycleCamera();
+      } else if (k === 'f') {
+        followSelected();
+      } else if (k === 't') {
+        handleCameraChange('top');
+      } else if (k === 'o') {
+        handleCameraChange('cinema');
+      } else if (k === 'i') {
+        handleCameraChange('overview');
+      } else if (k === 'e') {
+        setEventLogOpen((v) => !v);
+      } else if (k === 'b') {
+        setPanelOpen((v) => !v);
+      } else if (k === 'p') {
+        void takeScreenshot();
+      } else if (e.key === '?' || (e.shiftKey && e.code === 'Slash')) {
+        setHelpOpen(true);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [advanceOneGeneration, resetWorld, setupOpen, historyOpen]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    advanceOneGeneration,
+    resetWorld,
+    setupOpen,
+    historyOpen,
+    helpOpen,
+    settingsOpen,
+    eventLogOpen,
+    fastForward,
+    handleSaveState,
+    handleQuickLoad,
+    cycleCamera,
+    followSelected,
+    handleCameraChange,
+    takeScreenshot,
+  ]);
+
+  // Configurações: som, qualidade e dicas valem na hora
+  useEffect(() => {
+    configureSound(settings.sound, settings.volume);
+  }, [settings.sound, settings.volume]);
+  useEffect(() => {
+    worldRef.current?.setQuality(settings.quality);
+  }, [settings.quality]);
+
+  // Versão do app de PC (aparece na ajuda e nas configurações)
+  useEffect(() => {
+    void desktop()?.versao().then(setAppVersion).catch(() => undefined);
+  }, []);
+
+  // Relógio do indicador "IA pensando há N s"
+  useEffect(() => {
+    if (!aiBusy) {
+      setAiWaitStart(null);
+      return;
+    }
+    const start = performance.now();
+    setAiWaitStart(start);
+    setAiWaitNow(start);
+    const id = window.setInterval(() => setAiWaitNow(performance.now()), 250);
+    return () => window.clearInterval(id);
+  }, [aiBusy]);
 
   // Salva a run ao fechar/recarregar a página
   useEffect(() => {
@@ -775,13 +1249,70 @@ export function App() {
               </span>
             </button>
 
-            <div className="gen-badge">
+            <div className="gen-badge" title={`Duração planejada: ${targetGenerations} ${pluralTime(vocab.timeLabel, targetGenerations)}`}>
               <span>{vocab.timeLabel}</span>
               <strong>{generation}</strong>
+              <small className="gen-target">/ {targetGenerations}</small>
             </div>
 
             <button type="button" className="hud-icon-btn" onClick={() => setHistoryOpen(true)} title="Histórico de runs">
               <History size={15} />
+            </button>
+            <button
+              type="button"
+              className={`hud-icon-btn ${eventLogOpen ? 'active' : ''}`}
+              onClick={() => setEventLogOpen((v) => !v)}
+              title="Log de eventos (E)"
+            >
+              <ScrollText size={15} />
+            </button>
+            <div className="hud-menu-wrap">
+              <button type="button" className="hud-icon-btn" title="Salvar, carregar e exportar" onClick={() => setFileMenuOpen((v) => !v)}>
+                <Save size={15} />
+              </button>
+              {fileMenuOpen && (
+                <div className="hud-menu" onMouseLeave={() => setFileMenuOpen(false)}>
+                  <button type="button" onClick={() => { setFileMenuOpen(false); void handleSaveState(true); }}>
+                    <Save size={13} /> Salvar estado em arquivo <kbd>Ctrl+S</kbd>
+                  </button>
+                  <button type="button" onClick={() => { setFileMenuOpen(false); openStateFile(); }}>
+                    <FolderOpen size={13} /> Carregar estado… <kbd>Ctrl+O</kbd>
+                  </button>
+                  <button type="button" onClick={() => { setFileMenuOpen(false); void handleSaveState(false); }}>
+                    <Save size={13} /> Salvamento rápido <kbd>F5</kbd>
+                  </button>
+                  <button type="button" onClick={() => { setFileMenuOpen(false); handleQuickLoad(); }}>
+                    <FolderOpen size={13} /> Carregar rápido <kbd>F9</kbd>
+                  </button>
+                  <div className="hud-menu-sep" />
+                  <button type="button" onClick={() => { setFileMenuOpen(false); void exportCurrentRun('csv'); }}>
+                    <Download size={13} /> Exportar dados (CSV)
+                  </button>
+                  <button type="button" onClick={() => { setFileMenuOpen(false); void exportCurrentRun('json'); }}>
+                    <Download size={13} /> Exportar run (JSON)
+                  </button>
+                  <button type="button" onClick={() => { setFileMenuOpen(false); void writeFile(`eventos_${fileSlug(simName)}_${fileStamp()}.csv`, eventsToCsv(events, species), 'text/csv;charset=utf-8', 'Log de eventos'); }}>
+                    <Download size={13} /> Exportar log de eventos (CSV)
+                  </button>
+                  {desktop() && (
+                    <>
+                      <div className="hud-menu-sep" />
+                      <button type="button" onClick={() => { setFileMenuOpen(false); void desktop()!.abrirPasta('saves'); }}>
+                        <FolderOpen size={13} /> Abrir pasta dos arquivos
+                      </button>
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+            <button type="button" className="hud-icon-btn" onClick={() => void takeScreenshot()} title="Tirar print (P)">
+              <ImageDown size={15} />
+            </button>
+            <button type="button" className="hud-icon-btn" onClick={() => setSettingsOpen(true)} title="Configurações">
+              <Settings size={15} />
+            </button>
+            <button type="button" className="hud-icon-btn" onClick={() => setHelpOpen(true)} title="Atalhos do teclado (?)">
+              <Keyboard size={15} />
             </button>
             <button
               type="button"
@@ -842,7 +1373,7 @@ export function App() {
         )}
 
         {selectedAgent && selectedSpecies && !cleanMode && (
-          <aside className="hud-card inspector-card">
+          <aside className={`hud-card inspector-card ${eventLogOpen ? 'beside-log' : ''}`}>
             <div className="inspector-head">
               <span className="legend-dot" style={{ backgroundColor: selectedSpecies.color }} />
               <strong>
@@ -876,7 +1407,27 @@ export function App() {
                 <span>Veio de: {species.find((s) => s.id === selectedAgent.convertedFrom)?.name ?? selectedAgent.convertedFrom}</span>
               )}
             </div>
+            <div className="inspector-stats">
+              <span>Nasceu: {vocab.timeLabel.toLowerCase()} {selectedAgent.birthGen}</span>
+              {selectedAgent.lastAction && (
+                <span>Última: {selectedAgent.lastAction === 'cooperate' ? vocab.coopPast : vocab.defectPast}</span>
+              )}
+              {selectedAgent.totalMistakes > 0 && <span>Erros: {selectedAgent.totalMistakes}</span>}
+              {selectedAgent.totalForgives > 0 && <span>Perdoou: {selectedAgent.totalForgives}</span>}
+              {rules.scenario === 'territory' && <span>Força: {selectedAgent.wealth.toFixed(1)}</span>}
+              <span title={selectedSpecies.shortDesc}>Estratégia: {selectedSpecies.shortDesc}</span>
+            </div>
             {selectedAgent.lastThought && <div className="inspector-thought">“{selectedAgent.lastThought}”</div>}
+            <div className="inspector-actions">
+              <button
+                type="button"
+                className={`mini-chip ${cameraMode === 'follow' ? 'active' : ''}`}
+                onClick={() => (cameraMode === 'follow' ? handleCameraChange('overview') : followSelected())}
+                title="Câmera segue este agente (F)"
+              >
+                <Crosshair size={12} /> {cameraMode === 'follow' ? 'Parar de seguir' : 'Seguir'}
+              </button>
+            </div>
           </aside>
         )}
 
@@ -904,6 +1455,27 @@ export function App() {
               <StepForward size={16} />
             </button>
 
+            <button
+              type="button"
+              className="dock-btn dock-btn-n"
+              disabled={Boolean(fastRun)}
+              onClick={() => void fastForward(settings.advanceN, true)}
+              title={`Avançar ${settings.advanceN} ${pluralTime(vocab.timeLabel, settings.advanceN)} (Shift+→; N nas configurações)`}
+            >
+              <ChevronsRight size={15} />
+              <small>{settings.advanceN}</small>
+            </button>
+
+            <button
+              type="button"
+              className="dock-btn"
+              disabled={Boolean(fastRun) || generation >= targetGenerations}
+              onClick={runRemaining}
+              title={`Lote rápido: roda até ${vocab.timeLabel.toLowerCase()} ${targetGenerations} sem desenhar a cena`}
+            >
+              <Zap size={15} />
+            </button>
+
             <button type="button" className="dock-btn" onClick={() => resetWorld(rules, species)} title="Reiniciar (R)">
               <RotateCcw size={15} />
             </button>
@@ -911,15 +1483,21 @@ export function App() {
             <div className="dock-divider" />
 
             <div className="speed-group" role="group" aria-label="Velocidade">
-              {([0.5, 1, 2, 5, 20] as SpeedOption[]).map((v) => (
+              {SPEED_OPTIONS.map((v, i) => (
                 <button
                   key={v}
                   type="button"
                   className={`speed-btn ${speed === v ? 'active' : ''}`}
                   onClick={() => setSpeed(v)}
-                  title={v === 20 ? 'Turbo (sem animação; com IA ao vivo vira 5×)' : `Velocidade ${v}×`}
+                  title={
+                    v === MAX_SPEED
+                      ? `Velocidade máxima: o máximo de gerações por quadro, sem animação (tecla ${i + 1})`
+                      : v === 20
+                        ? `Turbo 20×: sem animação; com IA ao vivo vira 5× (tecla ${i + 1})`
+                        : `Velocidade ${speedLabel(v)} (tecla ${i + 1})`
+                  }
                 >
-                  {v === 20 ? <FastForward size={13} /> : `${v}×`}
+                  {v === 20 ? <FastForward size={13} /> : speedLabel(v)}
                 </button>
               ))}
             </div>
@@ -933,8 +1511,19 @@ export function App() {
               <button type="button" className={`cam-btn ${cameraMode === 'closeup' ? 'active' : ''}`} onClick={() => handleCameraChange('closeup')} title="Close-up num encontro + placar">
                 Close
               </button>
-              <button type="button" className={`cam-btn ${cameraMode === 'cinema' ? 'active' : ''}`} onClick={() => handleCameraChange('cinema')} title="Órbita suave para vídeo">
+              <button type="button" className={`cam-btn ${cameraMode === 'top' ? 'active' : ''}`} onClick={() => handleCameraChange('top')} title="Vista de cima (T)">
+                Cima
+              </button>
+              <button type="button" className={`cam-btn ${cameraMode === 'cinema' ? 'active' : ''}`} onClick={() => handleCameraChange('cinema')} title="Órbita suave para vídeo (O)">
                 <Camera size={13} />
+              </button>
+              <button
+                type="button"
+                className={`cam-btn ${cameraMode === 'follow' ? 'active' : ''}`}
+                onClick={followSelected}
+                title={selectedAgent ? 'Seguir o agente selecionado (F)' : 'Clique num bicho e depois aqui para segui-lo (F)'}
+              >
+                <Crosshair size={13} />
               </button>
             </div>
 
@@ -984,6 +1573,60 @@ export function App() {
             <SlidersHorizontal size={15} /> Lab
           </button>
         )}
+
+        {fastRun && (
+          <div className="fastrun-bar" role="status">
+            <div className="fastrun-text">
+              {fastRun.ai ? <Bot size={14} /> : <Zap size={14} />}
+              {fastRun.ai ? 'IA decidindo' : 'Lote rápido'}: {fastRun.done} / {fastRun.total} {pluralTime(vocab.timeLabel, fastRun.total)}
+            </div>
+            <div className="fastrun-track">
+              <div className="fastrun-fill" style={{ width: `${Math.round((fastRun.done / Math.max(1, fastRun.total)) * 100)}%` }} />
+            </div>
+            <button type="button" className="mini-chip" onClick={cancelFastForward} title="Parar (Esc)">
+              Parar
+            </button>
+          </div>
+        )}
+
+        {aiBusy && !fastRun && !cleanMode && (
+          <div className="ai-wait-pill" role="status">
+            <Bot size={13} className="spin-slow" />
+            IA pensando{aiWaitStart !== null ? ` · ${((aiWaitNow - aiWaitStart) / 1000).toFixed(1).replace('.', ',')} s` : ''}
+            {lastBatch ? ` · última leva ${(lastBatch.ms / 1000).toFixed(1).replace('.', ',')} s${lastBatch.cached ? `, ${lastBatch.cached} do cache` : ''}` : ''}
+            {settings.fastAi ? ' · modo rápido' : ''}
+          </div>
+        )}
+
+        {toast && (
+          <div className={`game-toast tone-${toast.tone}`} role="status" onClick={() => setToast(null)}>
+            {toast.text}
+          </div>
+        )}
+
+        {eventLogOpen && !cleanMode && (
+          <EventLogPanel
+            events={events}
+            species={species}
+            vocab={vocab}
+            onClose={() => setEventLogOpen(false)}
+            onExport={() =>
+              void writeFile(`eventos_${fileSlug(simName)}_${fileStamp()}.csv`, eventsToCsv(events, species), 'text/csv;charset=utf-8', 'Log de eventos')
+            }
+          />
+        )}
+
+        <input
+          ref={loadFileRef}
+          type="file"
+          accept=".json,application/json"
+          style={{ display: 'none' }}
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (file) loadStateText(await file.text());
+          }}
+        />
 
         <VideoStudio
           open={videoOpen}
@@ -1094,6 +1737,18 @@ export function App() {
         onRerun={handleRerun}
         onMakeVideo={handleMakeVideo}
       />
+
+      {helpOpen && <HelpOverlay onClose={() => setHelpOpen(false)} version={appVersion} />}
+      {settingsOpen && (
+        <SettingsModal
+          settings={settings}
+          models={aiStatus?.models ?? []}
+          onChange={updateSettings}
+          onClose={() => setSettingsOpen(false)}
+          version={appVersion}
+          onOpenFolder={desktop() ? (kind) => void desktop()!.abrirPasta(kind) : undefined}
+        />
+      )}
 
       {setupOpen && (
         <SetupWizard

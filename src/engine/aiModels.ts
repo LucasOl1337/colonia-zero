@@ -82,5 +82,11 @@ export interface AiBatchMeta {
   unique: number;
   calls: number;
   failed: number;
+  /** Situações respondidas pelo cache (sem chamar o modelo). */
+  cached?: number;
   ms: number;
 }
+
+/** Modelo rápido indicado (~1,5 s por leva no 9Router): bom para testar cenários de IA sem esperar. */
+export const FAST_AI_MODEL = 'cx/gpt-6-luna';
+export const FAST_AI_MODEL_FALLBACKS = ['cc/claude-haiku-5-5', 'oc/deepseek-v4.1-flash-free', 'gemini/gemini-3.5-flash-lite'];

@@ -36,6 +36,8 @@ import {
   exportConfigJson,
   importConfigJson,
   configFromPreset,
+  clampGenerations,
+  MAX_GENERATIONS,
   listCustomScenarios,
   saveCustomScenario,
 } from '../engine/configStore';
@@ -51,6 +53,7 @@ import {
   usesWealth,
 } from '../engine/scenarios';
 import type { PresetConfig, ScenarioId, SimulationRules, SpeciesConfig } from '../engine/types';
+import { pluralTime } from '../engine/runHistory';
 import { RulesTab } from './RulesTab';
 import { SpeciesTab, behaviorLabels, modelsOrFallback, pickFamilyModel } from './SpeciesTab';
 import './setup.css';
@@ -259,6 +262,7 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
       rules: makeRules(s),
       species: STARTER_GROUPS[s].map(([key, n]) => libraryGroup(key, n)),
       ai: d.ai,
+      generations: 120,
     }));
     setStep(1);
   };
@@ -362,7 +366,7 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
               ))}
             </span>
             <span>
-              {groups.length} {groups.length === 1 ? 'grupo' : 'grupos'} · {agents} agentes
+              {groups.length} {groups.length === 1 ? 'grupo' : 'grupos'} · {agents} agentes · {p.recommendedGenerations} {pluralTime(p.rules.vocab.timeLabel, p.recommendedGenerations)}
             </span>
           </div>
         </button>
@@ -556,6 +560,47 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
           })}
         </div>
         <div className="cz-explain">{SCENARIO_INFO[scenario].summary}</div>
+        <div className="cz-run-length">
+          <label className="cz-field">
+            Duração ({pluralTime(draft.rules.vocab.timeLabel, 2)})
+            <input
+              type="number"
+              min={1}
+              max={MAX_GENERATIONS}
+              value={draft.generations ?? 120}
+              onChange={(e) => setDraft((d) => ({ ...d, generations: clampGenerations(Number(e.target.value) || 1) }))}
+            />
+          </label>
+          <label className="cz-field">
+            Semente
+            <span className="cz-seed-row">
+              <input
+                type="number"
+                min={0}
+                placeholder="sorteada"
+                value={draft.rules.seed ?? ''}
+                onChange={(e) => {
+                  const v = e.target.value.trim();
+                  const next = { ...draft.rules };
+                  if (v === '') delete next.seed;
+                  else next.seed = Math.max(0, Math.floor(Number(v) || 0));
+                  setRules(next);
+                }}
+              />
+              <button
+                type="button"
+                className="btn-secondary-sm"
+                title="Sortear uma semente fixa"
+                onClick={() => setRules({ ...draft.rules, seed: Math.floor(Math.random() * 1e6) })}
+              >
+                Sortear
+              </button>
+            </span>
+          </label>
+          <p className="cz-muted">
+            O relógio pausa ao chegar na duração (dá para continuar depois). Com semente fixa, a mesma configuração repete a mesma história.
+          </p>
+        </div>
       </section>
       <RulesTab rules={draft.rules} onChangeRules={setRules} mode="draft" speciesForRuling={draft.species} />
     </div>
@@ -753,6 +798,12 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
           </h3>
           <p className="cz-muted">{SCENARIO_INFO[scenario].summary}</p>
           <dl className="cz-dl">
+            <div>
+              <dt>Duração</dt>
+              <dd>
+                {draft.generations ?? 120} {pluralTime(draft.rules.vocab.timeLabel, draft.generations ?? 120)}
+              </dd>
+            </div>
             {rulesHighlights(draft.rules).map(([k, val]) => (
               <div key={k}>
                 <dt>{k}</dt>

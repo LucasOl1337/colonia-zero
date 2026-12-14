@@ -1,5 +1,6 @@
 import { mainMetric } from './metrics';
 import { SeededRandom } from './prng';
+import type { EngineSaveState } from './types';
 import {
   DEFAULT_PLATFORM,
   POLICY_PRESETS,
@@ -233,6 +234,50 @@ export class SimulationEngine {
     this.speciesMap = new Map(this.speciesList.map((s) => [s.id, s]));
     this.rng = new SeededRandom(rules.seed ?? Math.floor(Math.random() * 0xffffffff));
     this.reset();
+  }
+
+  /**
+   * Fotografia completa do motor: com ela a simulação continua exatamente de onde parou,
+   * com a mesma sequência aleatória (salvar e carregar estado).
+   */
+  public exportState(): EngineSaveState {
+    return structuredClone({
+      version: 1 as const,
+      rules: this.rules,
+      species: this.speciesList,
+      agents: this.agents,
+      generation: this.generation,
+      history: this.history,
+      spotOwners: this.spotOwners,
+      government: this.government,
+      nextAgentId: this.nextAgentId,
+      rngState: this.rng.getState(),
+      publicCapital: this.publicCapital,
+      publicBoost: this.publicBoost,
+      termStartWealth: [...this.termStartWealth.entries()],
+      dominanceAnnounced: this.dominanceAnnounced,
+    });
+  }
+
+  public static fromState(state: EngineSaveState): SimulationEngine {
+    if (!state || state.version !== 1 || !Array.isArray(state.agents) || !Array.isArray(state.species)) {
+      throw new Error('Arquivo de estado inválido ou de outra versão.');
+    }
+    const eng = new SimulationEngine({ ...state.rules, seed: state.rngState || 1 }, state.species);
+    const s = structuredClone(state);
+    eng.agents = s.agents;
+    eng.generation = s.generation;
+    eng.history = s.history.length > 0 ? s.history : eng.history;
+    eng.spotOwners = s.spotOwners;
+    eng.government = s.government;
+    eng.nextAgentId = s.nextAgentId;
+    eng.rng.setState(s.rngState);
+    eng.publicCapital = s.publicCapital;
+    eng.publicBoost = s.publicBoost;
+    eng.termStartWealth = new Map(s.termStartWealth);
+    eng.dominanceAnnounced = s.dominanceAnnounced;
+    eng.syncSpotOwners();
+    return eng;
   }
 
   public updateConfig(rules: SimulationRules, species: SpeciesConfig[], resetPopulation = false): void {
