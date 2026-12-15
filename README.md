@@ -39,7 +39,9 @@ O site usa apenas rotas permitidas do 9Router. Desbloqueie a IA com o código do
 
 A configuração fica no aparelho. Recarregar a mesma aba permite retomar a partida enquanto a sessão e a mesa existirem. Nova mesa limpa a memória; cada indivíduo recebe até seis falas próprias de debates anteriores mais as fases públicas já encerradas da rodada atual. Cópias nascem sem lembranças. Fenótipos opcionais mudam só a abertura à persuasão, não a tese. A mutação sorteia outro fenótipo após herança (ou a partir do neutro).
 
-Na evolução, cada observador é uma regra de texto pública, não uma IA nem um participante. Cada critério vota na maior nota positiva única, ou se abstém. Votos medem apoio, não verdade. O mais votado vence; empate zera sequências. Por padrão duas vitórias individuais consecutivas geram uma cópia que fala já na próxima mesa. A ordem gira, todos participam. Limites: cinco indivíduos, cinco debates e 45 chamadas por partida, além das cotas do serviço. Cenários personalizados antigos e lotes conservam o motor de bancadas. As rotas da Arena dos outros modos seguem abaixo.
+A réplica tenta convencer diretamente o autor da abertura anterior na ordem circular. A síntese responde à cadeira que rebateu a própria abertura, declarando o que manteve ou reviu. Não se atribui mudança de opinião por semelhança de texto, confiança, vitória ou reprodução.
+
+Na evolução, cada observador é uma regra de texto pública, não uma IA nem um participante. Repetir vocabulário pode pontuar mesmo numa contradição; uma paráfrase pode perder o ponto. A presença de um conectivo não prova que exista uma boa justificativa. Cada critério vota na maior nota positiva única, ou se abstém. Votos medem apoio, não verdade. O mais votado vence; empate zera sequências. Por padrão duas vitórias individuais consecutivas geram uma cópia que fala já na próxima mesa. A ordem gira, todos participam. Limites: cinco indivíduos, cinco debates e 45 chamadas por partida, além das cotas do serviço. Cenários personalizados antigos e lotes conservam o motor de bancadas. As rotas da Arena dos outros modos seguem abaixo.
 
 ## Modelos de IA
 

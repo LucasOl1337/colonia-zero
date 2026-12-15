@@ -602,6 +602,12 @@ function Live({
                           <b>{label(a)}</b>
                           <small>
                             Debate {l.round} · {l.phase}
+                            {l.phase !== 'Abertura' && (() => {
+                              const order = g.results[l.round - 1]?.order ?? g.order;
+                              const delta = l.phase === 'Réplica' ? -1 : 1;
+                              const id = order[(order.indexOf(l.who) + delta + order.length) % order.length];
+                              return ` → ${label(g.people[id])} · ${l.phase === 'Réplica' ? 'sobre a abertura' : 'sobre a réplica'}`;
+                            })()}
                             {g.rules.traits ? ` · ${a.trait}` : ''}
                           </small>
                         </div>

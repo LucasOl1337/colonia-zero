@@ -12,7 +12,7 @@ export function Score({ game: g }: { game: Game }) {
     <div className="db-score">
       {latest && (
         <section className="db-winner">
-          <small>DEBATE {results.length} · APOIO, NÃO VERDADE</small>
+          <small>DEBATE {results.length} · VOTOS POR REGRAS DE TEXTO</small>
           <b>{summary(latest)}</b>
           {latest.birth !== null && (
             <strong>
@@ -89,7 +89,7 @@ export function Score({ game: g }: { game: Game }) {
       <p>
         Observadores externos por regras, não IAs. Cada um dá um voto à maior nota positiva. Se houver empate na nota,
         se abstém. Mais votos vence; empate no topo ou só abstenções zera as sequências. Popularidade não comprova a
-        tese.
+        tese. Os pontos são contagens de palavras ou expressões, não indicam que o adversário mudou de opinião. Confira a síntese dele na Mesa. Uma cópia é prêmio pela sequência, não um eleitor convencido.
       </p>
       {[...results].reverse().map((r, j) => (
         <section key={j}>
