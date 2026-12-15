@@ -243,7 +243,7 @@ export function App() {
       ro.disconnect();
       window.removeEventListener('resize', apply);
     };
-  });
+  }, []);
   const worldRef = useRef<World3DController | null>(null);
   const [bootSeed] = useState(() => boot.rules.seed ?? Math.floor(Math.random() * 0xffffffff));
   const [bootEngine] = useState(() => new SimulationEngine({ ...boot.rules, seed: bootSeed }, boot.species));
@@ -429,9 +429,22 @@ export function App() {
         }
       };
 
+      let lastCalloutSig = '';
+      let lastCloseupSig = '';
       world.onCalloutsUpdate = (nextCallouts, nextCloseup) => {
-        setCallouts(settingsRef.current.callouts ? nextCallouts : []);
-        setCloseupData(nextCloseup);
+        const filtered = settingsRef.current.callouts ? nextCallouts : [];
+        const cSig = filtered.length === 0 ? '' : filtered.map((c) => `${c.id}:${c.x}:${c.y}`).join('|');
+        if (cSig !== lastCalloutSig) {
+          lastCalloutSig = cSig;
+          setCallouts(filtered);
+        }
+        const clSig = nextCloseup
+          ? `${nextCloseup.spotIndex}:${nextCloseup.agentAId}:${nextCloseup.agentBId}:${nextCloseup.currentRoundIndex}`
+          : '';
+        if (clSig !== lastCloseupSig) {
+          lastCloseupSig = clSig;
+          setCloseupData(nextCloseup);
+        }
       };
       world.onCameraModeChange = (mode) => setCameraMode(mode);
       world.onContextChange = (lost) => setGlLost(lost);

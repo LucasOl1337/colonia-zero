@@ -644,29 +644,41 @@ class Compositor {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
     for (const g of overlay.groups) {
-      ctx.strokeStyle = g.color;
-      ctx.lineWidth = 3.5 * s;
-      ctx.beginPath();
-      let started = false;
-      let lastX = 0;
-      let lastY = 0;
+      const pts: Array<{ x: number; y: number }> = [];
       series.forEach((point, i) => {
         const v = point.values[g.id];
         if (!Number.isFinite(v)) return;
-        const sx = px + (pw * i) / (n - 1);
-        const sy = py + ph - (ph * v) / max;
-        if (!started) {
-          ctx.moveTo(sx, sy);
-          started = true;
-        } else ctx.lineTo(sx, sy);
-        lastX = sx;
-        lastY = sy;
+        pts.push({
+          x: px + (pw * i) / (n - 1),
+          y: py + ph - (ph * v) / max,
+        });
       });
-      if (!started) continue;
+      if (pts.length === 0) continue;
+      if (pts.length > 1) {
+        const fillGrad = ctx.createLinearGradient(0, py, 0, py + ph);
+        fillGrad.addColorStop(0, withAlpha(g.color, 0.24));
+        fillGrad.addColorStop(1, withAlpha(g.color, 0.01));
+        ctx.fillStyle = fillGrad;
+        ctx.beginPath();
+        ctx.moveTo(pts[0].x, py + ph);
+        for (const p of pts) ctx.lineTo(p.x, p.y);
+        ctx.lineTo(pts[pts.length - 1].x, py + ph);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = g.color;
+      ctx.lineWidth = 3.8 * s;
+      ctx.beginPath();
+      pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
       ctx.stroke();
+      const last = pts[pts.length - 1];
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(last.x, last.y, 7.2 * s, 0, Math.PI * 2);
+      ctx.fill();
       ctx.fillStyle = g.color;
       ctx.beginPath();
-      ctx.arc(lastX, lastY, 5.5 * s, 0, Math.PI * 2);
+      ctx.arc(last.x, last.y, 5.0 * s, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.font = `700 ${16 * s}px ${FONT}`;
@@ -817,11 +829,19 @@ class Compositor {
 
   private glass(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
     ctx.save();
-    ctx.fillStyle = 'rgba(2, 6, 23, 0.66)';
+    ctx.shadowColor = 'rgba(2, 6, 23, 0.42)';
+    ctx.shadowBlur = Math.max(8, r * 0.9);
+    ctx.shadowOffsetY = Math.max(2, r * 0.2);
+    const bg = ctx.createLinearGradient(x, y, x, y + h);
+    bg.addColorStop(0, 'rgba(9, 20, 38, 0.80)');
+    bg.addColorStop(1, 'rgba(5, 12, 26, 0.72)');
+    ctx.fillStyle = bg;
     this.roundRect(ctx, x, y, w, h, r);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.12)';
-    ctx.lineWidth = Math.max(1, r / 12);
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
+    ctx.strokeStyle = 'rgba(148, 226, 213, 0.22)';
+    ctx.lineWidth = Math.max(1.2, r / 11);
     ctx.stroke();
     ctx.restore();
   }
