@@ -34,6 +34,7 @@ export interface AskOptions {
    */
   noThinking?: boolean;
   signal?: AbortSignal;
+  expectedModel?: string;
 }
 
 function reasoningParams(model: string, opts: AskOptions): Record<string, unknown> {
@@ -89,7 +90,13 @@ function errorText(err: unknown): string {
 // 9Router
 // -----------------------------------------------------------------------------
 
-function extractCompletionContent(rawBody: string): string {
+export function extractCompletionContent(rawBody: string, expected?: string): string {
+  let confirmed = false;
+  const verify = (actual?: string) => {
+    if (!expected || !actual) return;
+    if (actual !== expected && actual !== expected.split('/').at(-1)) throw Error('Identidade divergente');
+    confirmed = true;
+  };
   const trimmed = rawBody.trim();
   // Alguns backends do 9Router (cc/*) devolvem SSE mesmo com stream:false
   if (trimmed.startsWith('data:')) {
@@ -99,19 +106,18 @@ function extractCompletionContent(rawBody: string): string {
       if (!l.startsWith('data:')) continue;
       const payload = l.slice(5).trim();
       if (!payload || payload === '[DONE]') continue;
-      try {
-        const chunk = JSON.parse(payload) as {
-          choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }>;
-        };
-        const piece = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content ?? '';
-        if (piece) parts.push(piece);
-      } catch {
-        // linha parcial: ignora
-      }
+      let chunk: { model?: string; choices?: Array<{ delta?: { content?: string }; message?: { content?: string } }> };
+      try { chunk = JSON.parse(payload); } catch { continue; }
+      verify(chunk.model);
+      const piece = chunk.choices?.[0]?.delta?.content ?? chunk.choices?.[0]?.message?.content ?? '';
+      if (piece) parts.push(piece);
     }
+    if (expected && !confirmed) throw Error('Identidade ausente');
     return parts.join('');
   }
-  const data = JSON.parse(trimmed) as { choices?: Array<{ message?: { content?: string } }> };
+  const data = JSON.parse(trimmed) as { model?: string; choices?: Array<{ message?: { content?: string } }> };
+  verify(data.model);
+  if (expected && !confirmed) throw Error('Identidade ausente');
   return data.choices?.[0]?.message?.content || '';
 }
 
@@ -171,7 +177,7 @@ export async function askRouter(router: RouterConfig, model: string, opts: AskOp
       }
       throw new Error(`HTTP ${resp.status}${detail ? `: ${detail.slice(0, 140)}` : ''}`);
     }
-    const content = extractCompletionContent(rawBody);
+    const content = extractCompletionContent(rawBody, opts.expectedModel);
     // Resposta vazia acontece quando o limite de tokens acaba antes do texto: é falha, não decisão
     if (!content.trim()) throw new Error('o modelo devolveu resposta vazia');
     return content;
@@ -393,7 +399,7 @@ class GrokChannel {
           '--reasoning-effort',
           'low',
         ],
-        { cwd, stdio: ['ignore', 'pipe', 'pipe'] },
+        { cwd, stdio: ['ignore', 'pipe', 'pipe'], signal: opts.signal },
       );
       let out = '';
       let errOut = '';
@@ -418,7 +424,11 @@ class GrokChannel {
         const trimmed = out.trim();
         let text = '';
         try {
-          const parsed = JSON.parse(trimmed) as { text?: string; error?: string | { message?: string } };
+          const parsed = JSON.parse(trimmed) as { modelUsage?: Record<string, unknown>; text?: string; error?: string | { message?: string } };
+          if (opts.expectedModel && (code !== 0 || Object.keys(parsed.modelUsage ?? {}).join(',') !== opts.expectedModel)) {
+            reject(Error('Modelo local não confirmado'));
+            return;
+          }
           text = typeof parsed.text === 'string' ? parsed.text : '';
           if (!text && parsed.error) {
             const msg = typeof parsed.error === 'string' ? parsed.error : parsed.error.message || '';

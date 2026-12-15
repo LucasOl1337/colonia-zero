@@ -17,7 +17,7 @@ Ao abrir, o **menu de configuração** (tecla `M` reabre) deixa escolher um cen�
 | **Cooperação** (`food-dilemma`) | Dilema do prisioneiro repetido com comida: bonzinho, briguento, olho por olho, generoso, pavlov, rancoroso, erro e perdão, mutação | população |
 | **Economia** (`economy-100`) | Todos começam com $100 e trocam; Gini e concentração do topo | riqueza |
 | **Domínio** (`territory`) | Facções disputam pontos do mapa: aliança, saque ou batalha; perdedores morrem ou são assimilados; domínio ao controlar a maior parte do mapa | territórios |
-| **Debate** (`/debate`) | Uma mesa com 2–4 IAs. Abertura, réplica com histórico e síntese, sem posições fixas. | falas, posição, confiança declarada |
+| **Debate** (`/debate`) | Simples ou população evolutiva. 2–4 modelos iniciais, sem personagens ou lados fixos. Abertura independente, réplica e síntese. | falas, posição, confiança declarada, votos e linhagem |
 | **Política** (`politics`) | Economia + governo: democracia, oligarquia, sorteio, tecnocracia, autocracia (com golpes) ou anarquia; partidos com plataforma (imposto, redistribuição, favoritismo, fiscalização) | riqueza, Gini, aprovação |
 | **Sociedades** (`societies`) | Economia física com sistemas econômicos: cada sociedade tem terra, comida, bens, capital, tecnologia e gente que nasce, come e morre, organizada por um sistema parametrizável (mercado, plano central ou comuna; propriedade, imposto, piso, pesquisa, fiscalização, repressão, exército...). Fase 1 isoladas; fase 2 contato com comércio, migração, guerra, alianças, submissão e tributo. Governo por regras ou por IA | produção por pessoa, Gini, fome, tecnologia, território, poder militar, descontentamento |
 
@@ -33,7 +33,13 @@ Ao abrir, o **menu de configuração** (tecla `M` reabre) deixa escolher um cen�
 
 Qualquer grupo pode ser **agente de IA**: o modelo recebe a situação escrita pelo motor (com o vocabulário do cenário) e escolhe a jogada, o voto ou a plataforma de governo, com uma fala curta que aparece na arena.
 
-A mesa de Debate usa apenas modelos permitidos do 9Router, sem substituição por regra local. No site, desbloqueie a IA com o código do cofre (ver [deploy](deploy/README.md)). O histórico fica disponível na mesa durante a sessão; o tema fica no aparelho. Cenários personalizados antigos e lotes conservam o motor de bancadas. As rotas e padrões a seguir são da Arena dos outros modos.
+## Mesa de debate
+
+O site usa apenas rotas permitidas do 9Router. Desbloqueie a IA com o código do cofre (ver [deploy](deploy/README.md)). O PC também oferece Grok 4.7 Build local, sem ferramentas. Catálogo não garante disponibilidade: cada resposta precisa confirmar o modelo. Nunca se substitui uma fala por outra IA ou por regra local.
+
+A configuração fica no aparelho. Recarregar a mesma aba permite retomar a partida enquanto a sessão e a mesa existirem. Nova mesa limpa a memória; cada indivíduo recebe até seis falas próprias de debates anteriores mais as fases públicas já encerradas da rodada atual. Cópias nascem sem lembranças. Fenótipos opcionais mudam só a abertura à persuasão, não a tese. A mutação sorteia outro fenótipo após herança (ou a partir do neutro).
+
+Na evolução, cada observador é uma regra de texto pública, não uma IA nem um participante. Cada critério vota na maior nota positiva única, ou se abstém. Votos medem apoio, não verdade. O mais votado vence; empate zera sequências. Por padrão duas vitórias individuais consecutivas geram uma cópia que fala já na próxima mesa. A ordem gira, todos participam. Limites: cinco indivíduos, cinco debates e 45 chamadas por partida, além das cotas do serviço. Cenários personalizados antigos e lotes conservam o motor de bancadas. As rotas da Arena dos outros modos seguem abaixo.
 
 ## Modelos de IA
 

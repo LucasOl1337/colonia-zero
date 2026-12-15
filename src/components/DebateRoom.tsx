@@ -1,28 +1,51 @@
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
-import { ArrowLeft, MessagesSquare, Play, Pause, StepForward, Plus, RefreshCw, X } from 'lucide-react';
+import { ArrowLeft, Play, Pause, StepForward, Plus, RefreshCw, X } from 'lucide-react';
 import {
   MODELS,
-  PHASES,
-  STYLES,
+  TRAITS,
+  CRITERIA,
+  MAX_CALLS,
+  MAX_ROUNDS,
+  LOCAL_GROK,
   validTable,
   modelInfo,
-  phase,
+  restorePrefs,
+  preferences,
+  label,
+  roundLines,
+  roundSize,
+  finished,
+  canContinue,
+  nextId,
   type Catalog,
+  type Game,
   type Speaker,
-  type Speech,
+  type Trait,
+  type Table,
 } from '../engine/debate';
 import { DEFAULT_DEBATE } from '../engine/scenarios';
+import { Score } from './DebateScore';
 import './debate.css';
-
-const colors = ['#0c766a', '#6d41b0', '#b14721', '#245db8'];
-const names = ['Lia', 'Caio', 'Iara', 'Tom'];
+const colors = ['#0c766a', '#6d41b0', '#b14721', '#245db8', '#934169'];
 const tone = (i: number) => ({ '--ink': colors[i] }) as CSSProperties;
-const topicKey = 'cz.debate.topic';
-function storedTopic() {
+const topicKey = 'cz.debate.topic',
+  prefsKey = 'cz.debate.options.v2',
+  roomKey = 'cz.debate.active.v2';
+function read(key: string, store = 'local') {
   try {
-    return localStorage.getItem(topicKey) || DEFAULT_DEBATE.topic;
+    return (store === 'local' ? localStorage : sessionStorage).getItem(key);
   } catch {
-    return DEFAULT_DEBATE.topic;
+    return null;
+  }
+}
+function save(key: string, text: string, store = 'local') {
+  try {
+    const s = store === 'local' ? localStorage : sessionStorage;
+    if (text) s.setItem(key, text);
+    else s.removeItem(key);
+    return true;
+  } catch {
+    return false;
   }
 }
 async function api<T>(action: string, body?: object, signal?: AbortSignal): Promise<T> {
@@ -40,41 +63,38 @@ async function api<T>(action: string, body?: object, signal?: AbortSignal): Prom
 }
 const message = (e: unknown) =>
   e instanceof Error && e.name === 'Error' ? e.message : 'Sem resposta da mesa. Confira a conexão e tente novamente.';
-
-function SpeakerBadge({ speaker, i }: { speaker: Speaker; i: number }) {
+function Badge({ model, i }: { model: string; i: number }) {
   return (
     <span className="db-badge" style={tone(i)} aria-hidden="true">
-      {speaker.name.trim()[0] || i + 1}
+      {modelInfo(model)!.label[0]}
     </span>
   );
 }
 
 export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; onExit: () => void }) {
-  const [topic, setTopic] = useState(initialTopic || storedTopic);
-  const [speakers, setSpeakers] = useState<Speaker[]>(() =>
-    names.slice(0, 2).map((name, i) => ({ name, model: MODELS[i].id, style: STYLES[i] })),
-  );
+  const [topic, setTopic] = useState(() => initialTopic || read(topicKey) || DEFAULT_DEBATE.topic);
+  const [options, setOptions] = useState(() => restorePrefs(read(prefsKey)));
+  const { speakers, evolution, traits, observers, wins, inherit, mutation } = options;
+  const table: Table = { ...options, topic: topic.trim() };
+  const patch = (change: Partial<typeof options>) => setOptions((old) => ({ ...old, ...change }));
+  const update = (i: number, change: Partial<Speaker>) =>
+    patch({ speakers: speakers.map((s, j) => (j === i ? { ...s, ...change } : s)) });
   const [catalog, setCatalog] = useState<Catalog>();
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [room, setRoom] = useState<{ id: string; table: typeof table }>();
-  const topicField = useRef<HTMLTextAreaElement>(null);
+  const [busy, setBusy] = useState(false),
+    [error, setError] = useState(''),
+    [saved, setSaved] = useState(false);
+  const [resume, setResume] = useState(() => read(roomKey, 'session'));
+  const [room, setRoom] = useState<{ roomId: string; game: Game; restored?: boolean }>();
+  const field = useRef<HTMLTextAreaElement>(null);
   const scroll = useRef<HTMLDivElement>(null);
-  const first = useRef(true);
-  const table = { topic: topic.trim(), speakers: speakers.map((a) => ({ ...a, name: a.name.trim() })) };
+  const count = speakers.length,
+    available = catalog?.available ?? [];
   const ready =
-    validTable(table) && speakers.every((a) => catalog?.available.includes(a.model)) && !!catalog?.remaining;
-  const count = speakers.length;
+    validTable(table) && speakers.every((s) => available.includes(s.model)) && (catalog?.remaining ?? 0) >= count * 3;
   function saveTopic() {
-    topicField.current?.blur();
+    field.current?.blur();
     setTopic(topic.trim());
-    try {
-      localStorage.setItem(topicKey, topic.trim());
-      setSaved(true);
-    } catch {
-      setSaved(false);
-    }
+    setSaved(save(topicKey, topic.trim()));
   }
   async function refresh(action?: 'login' | 'logout', password?: string, signal?: AbortSignal) {
     setBusy(true);
@@ -84,10 +104,10 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
       const data = await api<Catalog>('status', undefined, signal);
       if (signal?.aborted) return;
       setCatalog(data);
-      if (!data.locked && !data.available.length) setError('9Router indisponível. Nenhuma fala será simulada.');
-      else if (!data.locked && first.current) {
-        first.current = false;
-        setSpeakers((old) => old.map((a, i) => ({ ...a, model: data.available[i % data.available.length] })));
+      if (!data.locked && !data.available.length) setError('Nenhum modelo disponível. Nenhuma fala será simulada.');
+      if (action === 'logout') {
+        save(roomKey, '', 'session');
+        setResume(null);
       }
     } catch (e) {
       if (!signal?.aborted) {
@@ -103,16 +123,23 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
     void refresh(undefined, undefined, ctrl.signal);
     return () => ctrl.abort();
   }, []);
-  const patch = (i: number, change: Partial<Speaker>) =>
-    setSpeakers((old) => old.map((s, j) => (i === j ? { ...s, ...change } : s)));
-  async function start() {
-    if (!ready || busy) return;
-    saveTopic();
+  async function start(restore = false) {
+    if (busy || (!restore && !ready)) return;
     setBusy(true);
     setError('');
     try {
-      const { roomId } = await api<{ roomId: string }>('start', table);
-      setRoom({ id: roomId, table });
+      if (restore && resume) {
+        const game = await api<Game>('state', { roomId: resume });
+        setRoom({ roomId: resume, game, restored: true });
+        return;
+      }
+      saveTopic();
+      const next = await api<{ roomId: string; game: Game }>('start', table);
+      if (resume) void api('cancel', { roomId: resume }).catch(() => {});
+      save(prefsKey, JSON.stringify(preferences(table)));
+      save(roomKey, next.roomId, 'session');
+      setResume(next.roomId);
+      setRoom(next);
     } catch (e) {
       setError(message(e));
       scroll.current?.scrollTo({ top: 0 });
@@ -123,11 +150,12 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
   if (room)
     return (
       <Live
-        key={room.id}
-        room={room.id}
-        {...room.table}
+        key={room.roomId}
+        {...room}
         onReset={() => {
           setRoom(undefined);
+          setResume(null);
+          save(roomKey, '', 'session');
           void refresh();
         }}
       />
@@ -145,11 +173,19 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
           </div>
         </header>
         <div className="db-scroll" ref={scroll}>
+          {resume && catalog && !catalog.locked && (
+            <section className="db-resume">
+              <button disabled={busy} onClick={() => void start(true)}>
+                Retomar partida desta aba
+              </button>
+              <small>Iniciar outra mesa zera a memória anterior.</small>
+            </section>
+          )}
           <section className="db-topic">
             <label htmlFor="db-theme">O que vamos debater?</label>
             <textarea
               id="db-theme"
-              ref={topicField}
+              ref={field}
               rows={3}
               value={topic}
               maxLength={300}
@@ -177,15 +213,20 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
                 {saved ? 'Salvo · ' : ''}
                 {topic.length}/300
               </small>
-              <button type="button" onMouseDown={(e) => e.preventDefault()} onClick={saveTopic}>
+              <button onMouseDown={(e) => e.preventDefault()} onClick={saveTopic}>
                 Concluir
               </button>
             </div>
           </section>
-          <p className="db-explain">
-            Uma mesa, sem times. Cada IA abre com uma tese, responde a outra e explica sua posição final. São{' '}
-            {count * PHASES.length} falas, de até 35 s de espera cada.
-          </p>
+          <div className="db-modes">
+            <button aria-pressed={!evolution} onClick={() => patch({ evolution: false })}>
+              Simples
+            </button>
+            <button aria-pressed={evolution} onClick={() => patch({ evolution: true })}>
+              População evolutiva
+            </button>
+          </div>
+          <small>Uma mesa, sem lados fixos. Abertura independente, réplica e síntese. Até 35 s por fala.</small>
           {catalog?.locked && (
             <form
               className="db-login"
@@ -217,8 +258,8 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
           )}
           {error && <p role="alert">{error}</p>}
           {!catalog?.locked && (
-            <div className="db-row">
-              <b>{busy ? 'Conectando…' : '9Router · Hostinger'}</b>
+            <div className="db-row db-catalog">
+              <b>{busy ? 'Conectando…' : 'Modelos da mesa'}</b>
               <button disabled={busy} onClick={() => void refresh()}>
                 <RefreshCw size={16} />
                 Atualizar
@@ -227,110 +268,178 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
           )}
           {catalog && !catalog.locked && (
             <small>
-              {catalog.remaining
-                ? `${catalog.remaining} chamadas restantes · a confiança é declarada por cada IA.`
-                : 'Cota esgotada. Volte mais tarde.'}{' '}
-              Tema e falas são enviados aos modelos.
+              {catalog.remaining} chamadas restantes.{' '}
+              {!ready && validTable(table) ? 'Confira a cota e a disponibilidade.' : ''} Sem substituições: a versão é
+              conferida em cada resposta.
             </small>
           )}
           <div className="db-speakers">
-            {speakers.map((speaker, i) => (
-              <section key={i} style={tone(i)}>
-                <div className="db-row">
-                  <SpeakerBadge speaker={speaker} i={i} />
-                  <input
-                    aria-label={`Nome ${i + 1}`}
-                    maxLength={20}
-                    value={speaker.name}
-                    onChange={(e) => patch(i, { name: e.target.value })}
-                  />
-                  {count > 2 && (
-                    <button
-                      aria-label={'Retirar ' + speaker.name}
-                      onClick={() => setSpeakers(speakers.filter((_, j) => j !== i))}
-                    >
-                      <X size={18} />
-                    </button>
-                  )}
-                </div>
-                <label>
-                  Modelo · {modelInfo(speaker.model)?.provider}
+            {speakers.map(({ model, trait }, i) => {
+              const info = modelInfo(model)!;
+              const copy = speakers.slice(0, i + 1).filter((s) => s.model === model).length;
+              const status = catalog?.locked
+                ? 'Acesso restrito'
+                : !available.includes(model)
+                  ? 'Indisponível'
+                  : catalog?.failed?.includes(model)
+                    ? 'Última tentativa falhou'
+                    : catalog?.verified?.includes(model)
+                      ? 'Respondeu nesta sessão do serviço'
+                      : 'Não testado nesta sessão';
+              return (
+                <section key={i} style={tone(i)}>
+                  <div className="db-row">
+                    <Badge model={model} i={i} />
+                    <b>
+                      {info.label} #{copy}
+                    </b>
+                    {count > 2 && (
+                      <button
+                        aria-label={`Retirar ${i + 1}`}
+                        onClick={() => patch({ speakers: speakers.filter((_, j) => j !== i) })}
+                      >
+                        <X size={18} />
+                      </button>
+                    )}
+                  </div>
                   <select
                     aria-label={`Modelo ${i + 1}`}
-                    value={speaker.model}
-                    onChange={(e) => {
-                      first.current = false;
-                      patch(i, { model: e.target.value });
-                    }}
+                    value={model}
+                    onChange={(e) => update(i, { model: e.target.value })}
                   >
-                    {MODELS.map((m) => (
-                      <option
-                        key={m.id}
-                        value={m.id}
-                        disabled={!!catalog && !catalog.locked && !catalog.available.includes(m.id)}
+                    {MODELS.map((m) => {
+                      const off = catalog && !catalog.locked && !available.includes(m.id);
+                      return (
+                        <option key={m.id} value={m.id} disabled={off}>
+                          {m.label}
+                          {m.id === LOCAL_GROK ? ' · PC' : ''}
+                          {off ? ' · indisponível' : catalog?.failed?.includes(m.id) ? ' · falhou' : ''}
+                        </option>
+                      );
+                    })}
+                  </select>
+                  <small>
+                    {info.provider} · {model === LOCAL_GROK ? 'local' : '9Router'} · {status}
+                  </small>
+                  {traits && (
+                    <label>
+                      Persuasão
+                      <select
+                        aria-label={`Fenótipo ${i + 1}`}
+                        value={trait}
+                        onChange={(e) => update(i, { trait: e.target.value as Trait })}
                       >
-                        {m.label} · {m.provider}
-                        {catalog && !catalog.locked && !catalog.available.includes(m.id) ? ' (indisponível)' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <small>
-                  {catalog?.locked
-                    ? 'Acesso restrito'
-                    : catalog?.available.includes(speaker.model)
-                      ? 'Disponível no catálogo'
-                      : 'Indisponível'}{' '}
-                  · {speaker.model}
-                </small>
-                <label className="db-row">
-                  Estilo
-                  <select
-                    aria-label={`Estilo ${i + 1}`}
-                    value={speaker.style}
-                    onChange={(e) => patch(i, { style: e.target.value })}
-                  >
-                    {STYLES.map((s) => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                </label>
-              </section>
-            ))}
+                        {TRAITS.map((t) => (
+                          <option key={t}>{t}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                </section>
+              );
+            })}
           </div>
           <div className="db-row">
             {count < 4 && (
               <button
                 onClick={() => {
-                  setSpeakers([
-                    ...speakers,
-                    {
-                      name: names.find((n) => !speakers.some((a) => a.name === n))!,
-                      model: catalog?.available[count % catalog.available.length] || MODELS[0].id,
-                      style: STYLES[count],
-                    },
-                  ]);
-                  requestAnimationFrame(() => scroll.current?.scrollTo({ top: scroll.current.scrollHeight }));
+                  const model =
+                    available.find((m) => !speakers.some((a) => a.model === m) && !catalog?.failed?.includes(m)) ||
+                    speakers[0].model;
+                  patch({ speakers: [...speakers, { model, trait: 'Neutro' }] });
                 }}
               >
-                <Plus size={18} /> Participante
+                <Plus size={16} /> Participante
               </button>
             )}
             {location.protocol === 'https:' && catalog && !catalog.locked && (
               <button onClick={() => void refresh('logout')}>Bloquear IA</button>
             )}
           </div>
+          <section className="db-options">
+            {evolution && (
+              <>
+                <b>Reprodução e apoio</b>
+                <div className="db-pair">
+                  <label>
+                    Vitórias seguidas
+                    <select value={wins} onChange={(e) => patch({ wins: +e.target.value })}>
+                      {[1, 2, 3].map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Observadores
+                    <select value={observers} onChange={(e) => patch({ observers: +e.target.value })}>
+                      {[1, 2, 3, 4, 5].map((v) => (
+                        <option key={v}>{v}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <small>
+                  Ao atingir a sequência, nasce uma cópia com memória própria e a contagem recomeça. Todos participam.
+                  Até 5 indivíduos, {MAX_ROUNDS} debates e {MAX_CALLS} chamadas por partida.
+                </small>
+                <small>
+                  Votos por regras externas, não por IA. Maior nota positiva recebe o voto. Notas iguais no topo:
+                  abstenção. Empate em votos zera as sequências. Apoio não é verdade.
+                </small>
+                <details>
+                  <summary>Critérios de votação ({observers})</summary>
+                  {CRITERIA.slice(0, observers).map((c, i) => (
+                    <small key={c}>
+                      {i + 1}. {c}
+                    </small>
+                  ))}
+                </details>
+              </>
+            )}
+            <label className="db-switch">
+              <input type="checkbox" checked={traits} onChange={(e) => patch({ traits: e.target.checked })} />
+              Fenótipos de persuasão
+            </label>
+            {traits ? (
+              <>
+                <small>
+                  Escolha acima a abertura de cada modelo a novos argumentos. Isso não determina sua opinião.
+                </small>
+                {evolution && (
+                  <>
+                    <label className="db-switch">
+                      <input type="checkbox" checked={inherit} onChange={(e) => patch({ inherit: e.target.checked })} />
+                      Herdar fenótipo
+                    </label>
+                    <label>
+                      Mutação ao nascer
+                      <select value={mutation} onChange={(e) => patch({ mutation: +e.target.value })}>
+                        {[0, 10, 25, 50, 100].map((v) => (
+                          <option key={v} value={v}>
+                            {v}%
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    <small>
+                      Sem herança, o descendente começa neutro. A mutação troca o fenótipo por um dos outros dois.
+                    </small>
+                  </>
+                )}
+              </>
+            ) : (
+              <small>Neutro: sem personagem, estilo ou opinião inicial. Herança e mutação desligadas.</small>
+            )}
+            <small>
+              Tema e falas públicas vão aos modelos. Cada um recorda suas últimas seis falas anteriores na partida. Nova
+              mesa limpa a memória.
+            </small>
+          </section>
         </div>
         <footer>
-          {!validTable(table) ? (
-            <small>Tema com 5+ caracteres e nomes distintos.</small>
-          ) : (
-            <small>
-              {count} agentes · {count * 3} falas
-            </small>
-          )}
-          <button className="db-primary" disabled={busy || !ready} onClick={start}>
-            <Play size={17} /> Iniciar debate
+          <small>{topic.trim().length < 5 ? 'Use 5+ caracteres' : `${count} modelos · ${count * 3} falas`}</small>
+          <button className="db-primary" disabled={busy || !ready} onClick={() => void start()}>
+            <Play size={16} /> Iniciar debate
           </button>
         </footer>
       </div>
@@ -339,39 +448,53 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
 }
 
 function Live({
-  room,
-  topic,
-  speakers,
+  roomId,
+  game,
+  restored,
   onReset,
 }: {
-  room: string;
-  topic: string;
-  speakers: Speaker[];
+  roomId: string;
+  game: Game;
+  restored?: boolean;
   onReset: () => void;
 }) {
-  const [history, setHistory] = useState<Speech[]>([]);
-  const [paused, setPaused] = useState(false);
-  const [waiting, setWaiting] = useState(false);
-  const [seconds, setSeconds] = useState(0);
-  const [error, setError] = useState('');
-  const [cancelled, setCancelled] = useState(false);
-  const [reading, setReading] = useState(false);
-  const ctrl = useRef<AbortController | null>(null);
-  const scroll = useRef<HTMLDivElement>(null);
-  const total = speakers.length * PHASES.length;
-  const index = history.length;
-  const done = cancelled || index === total;
-  const next = index % speakers.length;
-  const active = index ? (index - 1) % speakers.length : 0;
-  async function advance() {
-    if (done || ctrl.current) return;
+  const [g, setGame] = useState(game),
+    [paused, setPaused] = useState(!!restored),
+    [waiting, setWaiting] = useState(false),
+    [seconds, setSeconds] = useState(0),
+    [error, setError] = useState(''),
+    [cancelled, setCancelled] = useState(false);
+  const [view, setView] = useState<'Mesa' | 'Histórico' | 'População'>(
+    finished(game) && game.rules.evolution ? 'População' : 'Mesa',
+  );
+  const scroll = useRef<HTMLDivElement>(null),
+    ctrl = useRef<AbortController | null>(null);
+  const lines = roundLines(g),
+    count = lines.length,
+    total = roundSize(g),
+    end = finished(g),
+    done = end || cancelled;
+  const next = g.people[nextId(g)],
+    active = lines.at(-1)?.who ?? next.id;
+  const more = canContinue(g) && !cancelled;
+  async function advance(another = false) {
+    if (ctrl.current || cancelled || (another ? !more : end)) return;
     const request = (ctrl.current = new AbortController());
-    setSeconds(0);
     setWaiting(true);
     setError('');
+    setSeconds(0);
     try {
-      const speech = await api<Speech>('turn', { roomId: room, index }, request.signal);
-      if (!request.signal.aborted) setHistory((old) => [...old, speech]);
+      const state = await api<Game>(
+        another ? 'next' : 'turn',
+        { roomId, index: g.history.length, round: g.round },
+        request.signal,
+      );
+      if (request.signal.aborted) return;
+      setGame(state);
+      if (another) {
+        setView('Mesa');
+        setPaused(false);
+      } else if (finished(state) && state.rules.evolution) setView((v) => (v === 'Mesa' ? 'População' : v));
     } catch (e) {
       if (!request.signal.aborted) {
         setError(message(e));
@@ -384,12 +507,14 @@ function Live({
       }
     }
   }
-  function cancel() {
+  function cancel(reset = false) {
     ctrl.current?.abort();
     setCancelled(true);
     setWaiting(false);
     setError('');
-    void api('cancel', { roomId: room }).catch(() => {});
+    save(roomKey, '', 'session');
+    void api('cancel', { roomId }).catch(() => {});
+    if (reset) onReset();
   }
   useEffect(
     () => () => {
@@ -399,114 +524,133 @@ function Live({
   );
   useEffect(() => {
     if (!waiting) return;
-    const start = Date.now();
-    const t = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 500);
+    const start = Date.now(),
+      t = setInterval(() => setSeconds(Math.floor((Date.now() - start) / 1000)), 500);
     return () => clearInterval(t);
   }, [waiting]);
   useEffect(() => {
-    if (paused || waiting || done || reading) return;
-    const t = setTimeout(advance, index ? 5500 : 0);
+    if (paused || waiting || done || view !== 'Mesa') return;
+    const t = setTimeout(() => void advance(), count ? 5500 : 0);
     return () => clearTimeout(t);
-  }, [paused, waiting, done, index, reading]);
+  }, [paused, waiting, done, count, view, g.round]);
   useEffect(() => {
-    if (!reading) scroll.current?.scrollTo({ top: 0 });
-  }, [index, reading]);
-  const shown = reading ? history : history.slice(-1);
+    scroll.current?.scrollTo({ top: 0 });
+  }, [view, g.round, view === 'Mesa' ? count : 0]);
+  const shown = view === 'Histórico' ? g.history : lines.slice(-1);
   return (
     <div className="db-screen" role="dialog" aria-modal="true" aria-label="Mesa de debate">
       <div className="db-panel">
         <header>
-          <MessagesSquare size={24} />
           <div>
             <small>
-              MESA ÚNICA · {index}/{total} FALAS
+              DEBATE {g.round} · {count}/{total} FALAS
             </small>
-            <h2>{cancelled ? 'Cancelado' : done ? 'Debate concluído' : paused ? 'Em pausa' : 'Debate ao vivo'}</h2>
+            <h2>{cancelled ? 'Cancelado' : end ? 'Debate concluído' : paused ? 'Em pausa' : 'Debate ao vivo'}</h2>
           </div>
-          <button
-            onClick={() => {
-              if (!done) setPaused(true);
-              setReading(!reading);
-            }}
-          >
-            {reading ? 'Mesa' : 'Histórico'}
-          </button>
+          <small className="db-counter">
+            {g.calls}/{MAX_CALLS} chamadas
+          </small>
         </header>
-        <div className="db-scroll" ref={scroll}>
-          <h3>{topic}</h3>
-          {!reading && (
-            <div className="db-table" style={{ gridTemplateColumns: `repeat(${speakers.length},minmax(0,1fr))` }}>
-              {speakers.map((a, i) => {
-                const lines = history.filter((_, j) => j % speakers.length === i);
-                return (
-                  <div key={i} className={i === active ? 'db-active' : ''} style={tone(i)}>
-                    <SpeakerBadge speaker={a} i={i} />
-                    <b>{a.name}</b>
-                    <small>{modelInfo(a.model)?.label}</small>
-                    <small>
-                      {lines.length} {lines.length === 1 ? 'fala' : 'falas'}{' '}
-                      {lines.length ? `· ${lines.at(-1)?.confianca}%` : ''}
-                    </small>
-                  </div>
-                );
-              })}
-            </div>
+        <nav className="db-modes">
+          {(['Mesa', 'Histórico', 'População'] as const).map((v) =>
+            v === 'População' && !g.rules.evolution ? null : (
+              <button
+                key={v}
+                aria-pressed={v === view}
+                onClick={() => {
+                  if (!done && v !== 'Mesa') setPaused(true);
+                  setView(v);
+                }}
+              >
+                {v}
+              </button>
+            ),
           )}
-          {!shown.length && !error && <p>{cancelled ? 'Nenhuma fala recebida.' : 'Aguardando a abertura…'}</p>}
-          <div className="db-lines" aria-live="polite">
-            {shown.map((line, k) => {
-              const j = reading ? k : index - 1;
-              const i = j % speakers.length;
-              const a = speakers[i];
-              return (
-                <article key={j} style={tone(i)}>
-                  <div className="db-who">
-                    <SpeakerBadge speaker={a} i={i} />
-                    <div>
-                      <b>
-                        {a.name} · {phase(j, speakers.length)} {j + 1}/{total}
-                      </b>
-                      <small>
-                        {modelInfo(a.model)?.label} · {a.style}
-                      </small>
-                    </div>
-                  </div>
-                  <div className="db-balloon">
-                    <p>{line.fala}</p>
-                    <strong>{line.posicao}</strong>
-                    <small>Confiança declarada · {line.confianca}%</small>
-                  </div>
-                </article>
-              );
-            })}
-          </div>
+        </nav>
+        <div className="db-scroll" ref={scroll}>
+          {view === 'População' ? (
+            <Score game={g} />
+          ) : (
+            <>
+              <h3>{g.topic}</h3>
+              {view === 'Mesa' && (
+                <div className="db-table" style={{ gridTemplateColumns: `repeat(${g.order.length},minmax(0,1fr))` }}>
+                  {g.order.map((i) => {
+                    const a = g.people[i],
+                      own = lines.filter((l) => l.who === i);
+                    return (
+                      <div key={i} className={i === active ? 'db-active' : ''} style={tone(i)}>
+                        <Badge model={a.model} i={i} />
+                        <b>{label(a)}</b>
+                        <small>
+                          {own.length}× {own.length ? `· ${own.at(-1)?.confianca}%` : ''}
+                        </small>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              {!shown.length && !error && <p>{cancelled ? 'Nenhuma fala recebida.' : 'Aguardando a abertura…'}</p>}
+              <div className="db-lines" aria-live="polite">
+                {shown.map((l, i) => {
+                  const a = g.people[l.who];
+                  return (
+                    <article key={i} style={tone(l.who)}>
+                      <div className="db-who">
+                        <Badge model={a.model} i={l.who} />
+                        <div>
+                          <b>{label(a)}</b>
+                          <small>
+                            Debate {l.round} · {l.phase}
+                            {g.rules.traits ? ` · ${a.trait}` : ''}
+                          </small>
+                        </div>
+                      </div>
+                      <div className="db-balloon">
+                        <p>{l.fala}</p>
+                        <strong>{l.posicao}</strong>
+                        <small>Confiança declarada · {l.confianca}%</small>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </>
+          )}
         </div>
         {error && (
           <p role="alert">
-            {speakers[next].name}: {error}
+            {!done && label(next) + ': '}
+            {error}
           </p>
         )}
         {!done && (
           <div className="db-status" role="status">
             {waiting
-              ? `${speakers[next].name} prepara a ${phase(index, speakers.length).toLowerCase()} · ${seconds}/35 s${paused ? ' · pausa após esta fala' : ''}`
-              : paused
-                ? `Pausa · próxima fala: ${speakers[next].name}`
-                : `A seguir: ${speakers[next].name} · ${phase(index, speakers.length)}`}
+              ? `${label(next)} · ${seconds}/35 s${paused ? ' · pausa após esta fala' : ''}`
+              : `${paused ? 'Pausa · próxima fala' : 'A seguir'}: ${label(next)}`}
           </div>
+        )}
+        {end && g.rules.evolution && !more && (
+          <small className="db-status">Fim da partida · limite de debates ou chamadas.</small>
         )}
         <footer>
           {done ? (
-            <button className="db-primary" onClick={onReset}>
-              Configurar outra mesa
-            </button>
+            <>
+              {more && (
+                <button disabled={waiting} className="db-primary" onClick={() => void advance(true)}>
+                  Próximo debate
+                </button>
+              )}
+              <button onClick={() => cancel(true)}>Nova mesa</button>
+            </>
           ) : (
             <>
               {!error && (
                 <button
                   className="db-primary"
                   onClick={() => {
-                    setReading(false);
+                    setView('Mesa');
                     setPaused(!paused);
                   }}
                 >
@@ -517,7 +661,7 @@ function Live({
               <button
                 disabled={waiting}
                 onClick={() => {
-                  setReading(false);
+                  setView('Mesa');
                   setPaused(true);
                   void advance();
                 }}
@@ -525,14 +669,7 @@ function Live({
                 <StepForward size={16} />
                 {error ? 'Tentar de novo' : 'Avançar'}
               </button>
-              <button
-                onClick={() => {
-                  cancel();
-                  if (error) onReset();
-                }}
-              >
-                {error ? 'Trocar modelo' : 'Cancelar'}
-              </button>
+              <button onClick={() => cancel(!!error)}>{error ? 'Trocar modelo' : 'Cancelar'}</button>
             </>
           )}
         </footer>

@@ -552,7 +552,10 @@ type Middlewares = {
 };
 
 function attachMiddleware(middlewares: Middlewares) {
-  middlewares.use(debateApi());
+  // Nunca incluído no serviço web. O identificador da CLI é fixo, sem ferramentas ou memória externa.
+  middlewares.use(debateApi(undefined, pickRouter(), grokChannel.installed
+    ? (opts) => grokChannel.ask('grok-4.7', { ...opts, expectedModel: 'grok-4.7-build' })
+    : undefined));
   middlewares.use(async (req, res, next) => {
     const url = req.url || '';
     if (!url.startsWith('/api/ai/')) {
