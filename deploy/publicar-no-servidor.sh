@@ -28,7 +28,7 @@ if [[ "${COLONIA_FORCAR:-0}" != 1 && -s "$FEITO" && "$(< "$FEITO")" == "$versao"
 fi
 
 cd "$TRABALHO"
-como git checkout -q -B "$RAMO" "$versao"
+como git checkout -q -f -B "$RAMO" "$versao"
 como git reset -q --hard "$versao"
 como git clean -qfdx -e node_modules
 echo "Publicando $RAMO em ${versao:0:7}"

@@ -4,3 +4,4 @@ dist-desktop
 .DS_Store
 *.log
 .checa-tela
+*.tsbuildinfo
