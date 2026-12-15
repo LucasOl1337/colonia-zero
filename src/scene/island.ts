@@ -9,6 +9,8 @@ export interface SpotFlagVisual {
   material: THREE.MeshStandardMaterial;
   ownerColor: string | null;
   raiseStart: number;
+  /** Sociedades: chão da parcela, tingido com a cor do dono. */
+  pad?: THREE.MeshStandardMaterial;
 }
 
 export interface FoodSpotVisual {
@@ -32,6 +34,8 @@ export interface IslandBundle {
   setSpotOwners: (colors: Array<string | null>, animate: boolean) => void;
   /** Política: cor do partido no poder na bandeira do palácio (null = sem governo). */
   setPalaceColor: (color: string | null) => void;
+  /** Sociedades: tamanho dos recursos de cada parcela (fertilidade × solo, ~0–2). */
+  setSpotLevels: (levels: number[]) => void;
   /** Animações contínuas (bandeiras, palácio); chamar a cada quadro. */
   update: (elapsed: number) => void;
   dispose: () => void;
@@ -472,7 +476,8 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
 
     const isPolitics = scenario === 'politics';
     const isMarket = scenario === 'economy-100' || isPolitics;
-    const isTerritory = scenario === 'territory';
+    const isSocieties = scenario === 'societies';
+    const isTerritory = scenario === 'territory' || isSocieties;
     const isDebate = scenario === 'debate';
     palace.visible = isPolitics;
     centerAnchor.set(0, isPolitics ? 2.6 : 1.6, isPolitics ? -0.16 : 0);
@@ -485,9 +490,17 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
       const sg = new THREE.Group();
       sg.position.copy(pos);
 
-      const pad = new THREE.Mesh(padGeo, isDebate ? tribunePadMat : padMat);
+      let padMaterial: THREE.Material = isDebate ? tribunePadMat : padMat;
+      if (isSocieties) {
+        // Chão da parcela tingido com a cor do dono (fica neutro no vale sem dono)
+        const m = new THREE.MeshStandardMaterial({ color: NEUTRAL_OWNER_COLOR, roughness: 0.9, transparent: true, opacity: 0.85 });
+        spotMaterials.push(m);
+        padMaterial = m;
+      }
+      const pad = new THREE.Mesh(padGeo, padMaterial);
       pad.position.y = 0.024;
       pad.receiveShadow = true;
+      if (isSocieties) pad.scale.set(1.25, 1, 1.25);
       sg.add(pad);
 
       let itemGeo: THREE.BufferGeometry = breadGeo;
@@ -498,6 +511,11 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
         itemGeo = coinStackGeo;
         itemMat = coinMat;
         itemY = 0.0;
+      } else if (isSocieties) {
+        // Comida (pão) e matéria-prima (caixote) em cada parcela
+        itemGeo = breadGeo;
+        itemMat = breadMat;
+        itemX = 0.2;
       } else if (isTerritory) {
         itemGeo = crateGeo;
         itemMat = woodMat;
@@ -516,7 +534,7 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
       itemLeft.receiveShadow = true;
       sg.add(itemLeft);
 
-      const itemRight = new THREE.Mesh(itemGeo, itemMat);
+      const itemRight = new THREE.Mesh(isSocieties ? crateGeo : itemGeo, isSocieties ? woodMat : itemMat);
       itemRight.position.set(itemX, itemY, isTerritory ? -0.22 : -0.02);
       itemRight.castShadow = true;
       itemRight.receiveShadow = true;
@@ -557,7 +575,7 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
         banner.position.set(0, 0.7, -0.5);
         banner.castShadow = true;
         sg.add(banner);
-        flag = { banner, material, ownerColor: null, raiseStart: -100 };
+        flag = { banner, material, ownerColor: null, raiseStart: -100, pad: isSocieties ? (padMaterial as THREE.MeshStandardMaterial) : undefined };
       }
 
       spotsGroup.add(sg);
@@ -580,7 +598,19 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
       if (next === flag.ownerColor) continue;
       flag.ownerColor = next;
       flag.material.color.set(next ?? NEUTRAL_OWNER_COLOR);
+      flag.pad?.color.set(next ?? NEUTRAL_OWNER_COLOR);
       flag.raiseStart = animate ? lastElapsed : -100;
+    }
+  }
+
+  function setSpotLevels(levels: number[]): void {
+    for (const spot of spots) {
+      const lv = levels[spot.index];
+      if (lv === undefined) continue;
+      // Pão = fertilidade da terra; some quando o solo se esgota
+      const k = THREE.MathUtils.clamp(0.35 + lv * 0.55, 0.3, 1.5);
+      spot.itemLeft.userData.base = k;
+      spot.itemLeft.scale.setScalar(k);
     }
   }
 
@@ -633,6 +663,7 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     rebuildSpots,
     setSpotOwners,
     setPalaceColor,
+    setSpotLevels,
     update,
     dispose() {
       topGeo.dispose();

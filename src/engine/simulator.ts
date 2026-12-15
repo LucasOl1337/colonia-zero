@@ -1,6 +1,7 @@
 import { mainMetric } from './metrics';
 import { SeededRandom } from './prng';
-import type { EngineSaveState } from './types';
+import type { EngineSaveState, SocietyMetricKey, SocietyMetrics, SocietyStat } from './types';
+import { SocietyWorld, type SocietyHost, type SocietyWorldState } from './societies';
 import {
   DEFAULT_PLATFORM,
   POLICY_PRESETS,
@@ -227,6 +228,10 @@ export class SimulationEngine {
   private genAiThoughts: AiThoughtLog[] = [];
   private territoryCount = new Map<string, number>();
   private dominanceAnnounced: string | null = null;
+  /** Cenário "Sociedades": estado das sociedades e da terra. */
+  public societyWorld: SocietyWorld | null = null;
+  /** Último livro-caixa do ano (sociedades), para testes de conservação. */
+  public lastSocietyLedger: Record<string, import('./societies').SocietyLedger> = {};
 
   constructor(rules: SimulationRules, species: SpeciesConfig[]) {
     this.rules = normalizeRules(structuredClone(rules));
@@ -256,6 +261,7 @@ export class SimulationEngine {
       publicBoost: this.publicBoost,
       termStartWealth: [...this.termStartWealth.entries()],
       dominanceAnnounced: this.dominanceAnnounced,
+      societyWorld: this.societyWorld ? this.societyWorld.state : undefined,
     });
   }
 
@@ -276,6 +282,9 @@ export class SimulationEngine {
     eng.publicBoost = s.publicBoost;
     eng.termStartWealth = new Map(s.termStartWealth);
     eng.dominanceAnnounced = s.dominanceAnnounced;
+    if (eng.rules.scenario === 'societies' && s.societyWorld) {
+      eng.societyWorld = new SocietyWorld(s.societyWorld as SocietyWorldState);
+    }
     eng.syncSpotOwners();
     return eng;
   }
@@ -317,9 +326,46 @@ export class SimulationEngine {
       }
     }
 
+    this.societyWorld = null;
+    if (this.rules.scenario === 'societies') {
+      this.societyWorld = new SocietyWorld();
+      this.spotOwners = this.societyWorld.init(this.societyHost(), this.spotCount());
+      // Idade espalhada: a população inicial não envelhece toda junta
+      for (const a of this.agents) a.age = Math.floor(this.rng.next() * 40);
+    }
+
     const snap = this.buildSnapshot(0, 0, 0, emptyStats(), []);
     this.history.push(snap);
     return snap;
+  }
+
+  /** Ponte para o mundo das sociedades: o mesmo gerador, os mesmos agentes e os mesmos eventos. */
+  private societyHost(): SocietyHost {
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
+    const eng = this;
+    return {
+      get rules() {
+        return eng.rules;
+      },
+      get speciesList() {
+        return eng.speciesList;
+      },
+      get speciesMap() {
+        return eng.speciesMap;
+      },
+      get agents() {
+        return eng.agents;
+      },
+      set agents(v: AgentState[]) {
+        eng.agents = v;
+      },
+      get generation() {
+        return eng.generation;
+      },
+      rng: this.rng,
+      createAgent: (speciesId: string, birthGen: number) => eng.createAgent(speciesId, birthGen),
+      pushEvent: (kind: WorldEventKind, text: string, speciesId?: string) => eng.pushEvent(kind, text, speciesId),
+    };
   }
 
   private spotCount(): number {
@@ -430,10 +476,42 @@ export class SimulationEngine {
   }
 
   public stepGenerationSync(): GenerationFrame {
+    if (this.rules.scenario === 'societies') return this.executeSocietyYear(new Map());
     return this.executeGenerationSync();
   }
 
   public async stepGenerationAsync(aiDecider?: AiDeciderFn): Promise<GenerationFrame> {
+    if (this.rules.scenario === 'societies') {
+      const choices = new Map<string, { policy: import('./types').SocietyPolicyId; target: string | null }>();
+      if (aiDecider && this.societyWorld) {
+        const items = this.societyWorld.buildAiRequests(this.societyHost(), this.generation + 1);
+        if (items.length > 0) {
+          const map = await this.askAi(aiDecider, items);
+          for (const req of items) {
+            const res = map.get(req.requestId);
+            const parsed = SocietyWorld.parseAiChoice(res);
+            if (!parsed) continue;
+            choices.set(req.speciesId, parsed);
+            const label = req.options.find((o) => o.id === res!.choice)?.label ?? res!.choice ?? '';
+            this.pendingSocietyThoughts.push({
+              id: `g${this.generation + 1}-soc-${req.speciesId}`,
+              generation: this.generation + 1,
+              round: 0,
+              agentId: 0,
+              speciesId: req.speciesId,
+              speciesName: req.speciesName,
+              partnerSpeciesName: '',
+              choiceLabel: label.split(':')[0],
+              kind: 'policy',
+              thought: res!.thought,
+              model: res!.model,
+              usedFallback: res!.usedFallback,
+            });
+          }
+        }
+      }
+      return this.executeSocietyYear(choices);
+    }
     const hasAi = this.agents.some((a) => this.speciesMap.get(a.speciesId)?.behavior === 'ai-agent');
     if (!hasAi || !aiDecider) {
       return this.executeGenerationSync();
@@ -444,6 +522,57 @@ export class SimulationEngine {
   // ---------------------------------------------------------------------------
   // Ciclo de uma geração
   // ---------------------------------------------------------------------------
+
+  private pendingSocietyThoughts: AiThoughtLog[] = [];
+
+  /** Um ano do cenário "Sociedades". */
+  private executeSocietyYear(
+    choices: Map<string, { policy: import('./types').SocietyPolicyId; target: string | null }>,
+  ): GenerationFrame {
+    this.beginGeneration();
+    this.genAiThoughts.push(...this.pendingSocietyThoughts);
+    this.pendingSocietyThoughts = [];
+    if (!this.societyWorld) {
+      this.societyWorld = new SocietyWorld();
+      this.spotOwners = this.societyWorld.init(this.societyHost(), this.spotCount());
+    }
+    for (const a of this.agents) {
+      a.justBorn = false;
+      a.convertedFrom = undefined;
+    }
+    const world = this.societyWorld;
+    const res = world.step(this.societyHost(), choices);
+    this.lastSocietyLedger = res.ledger;
+    this.spotOwners = world.spotOwners();
+    for (const id of res.converted) this.genConverted.push(id);
+    const stats = emptyStats();
+    stats.fights = res.fights;
+    stats.cooperations = res.cooperations;
+    const died = [...new Set(res.died)];
+    const snapshot = this.buildSnapshot(this.generation, died.length, res.born.length, stats, this.genAiThoughts);
+    if (snapshot.dominantSpeciesId && snapshot.dominantSpeciesId !== this.dominanceAnnounced) {
+      const name = this.speciesMap.get(snapshot.dominantSpeciesId)?.name ?? snapshot.dominantSpeciesId;
+      this.pushEvent('domination', `Domínio total: ${name} manda na ilha inteira`, snapshot.dominantSpeciesId);
+    }
+    this.dominanceAnnounced = snapshot.dominantSpeciesId;
+    this.history.push(snapshot);
+    if (this.history.length > 2500) this.history.shift();
+    if (this.genAiThoughts.length > 0) {
+      this.recentAiThoughts = [...this.genAiThoughts.slice(-30), ...this.recentAiThoughts].slice(0, 80);
+    }
+    return {
+      generation: this.generation,
+      encounters: res.encounters,
+      bornAgents: res.born.map((a) => ({ ...a })),
+      diedAgentIds: died,
+      convertedAgentIds: [...this.genConverted],
+      spotOwners: [...this.spotOwners],
+      spotLevels: world.spotLevels(),
+      events: [...this.genEvents],
+      snapshot,
+      agentsAfter: this.agents.map((a) => ({ ...a })),
+    };
+  }
 
   private beginGeneration(): void {
     this.generation += 1;
@@ -1748,6 +1877,10 @@ export class SimulationEngine {
       return alive.length === 1 ? alive[0][0] : null;
     }
 
+    if (scenario === 'societies') {
+      return this.societyWorld?.dominant() ?? null;
+    }
+
     if (scenario === 'debate') {
       const total = this.agents.length;
       if (total === 0) return null;
@@ -1781,7 +1914,7 @@ export class SimulationEngine {
       convictionSum += a.conviction;
       totalWealth += a.wealth;
     }
-    if (this.rules.scenario === 'territory') {
+    if (this.rules.scenario === 'territory' || this.rules.scenario === 'societies') {
       for (const owner of this.spotOwners) {
         if (owner) territoryBySpecies[owner] = (territoryBySpecies[owner] || 0) + 1;
       }
@@ -1789,6 +1922,13 @@ export class SimulationEngine {
 
     const wealthStats = computeGini(this.agents.map((a) => a.wealth));
     const gov = this.government;
+    let societies: Record<string, SocietyMetrics> | undefined;
+    if (this.rules.scenario === 'societies' && this.societyWorld) {
+      societies = {};
+      for (const [id, soc] of Object.entries(this.societyWorld.state.societies)) {
+        societies[id] = { ...soc.metrics, atWarWith: [...soc.metrics.atWarWith], allies: [...soc.metrics.allies] };
+      }
+    }
 
     return {
       generation,
@@ -1815,6 +1955,7 @@ export class SimulationEngine {
         ? { ...gov, platform: gov.platform ? { ...gov.platform } : null, lastVoteShare: { ...gov.lastVoteShare } }
         : null,
       aiThoughts: [...aiThoughts],
+      ...(societies ? { societies } : {}),
     };
   }
 }
@@ -1822,6 +1963,12 @@ export class SimulationEngine {
 /** Medida que decide o "vencedor" de um mundo no lote, de acordo com o cenário. */
 function winnerMetric(rules: SimulationRules, snap: GenerationSnapshot, speciesId: string): number {
   if (usesWealth(rules.scenario)) return snap.wealthBySpecies[speciesId] || 0;
+  if (rules.scenario === 'societies') {
+    // Produção total (pessoas × produção por pessoa) decide; território desempata
+    const m = snap.societies?.[speciesId];
+    if (!m || m.gone) return 0;
+    return m.population * m.gdpPerCapita * 100 + m.territory;
+  }
   if (rules.scenario === 'territory') {
     // Território decide; população desempata enquanto ninguém ocupou nada
     return (snap.territoryBySpecies[speciesId] || 0) * 1000 + (snap.counts[speciesId] || 0);
@@ -1829,10 +1976,92 @@ function winnerMetric(rules: SimulationRules, snap: GenerationSnapshot, speciesI
   return snap.counts[speciesId] || 0;
 }
 
-const EVENT_KINDS: WorldEventKind[] = ['election', 'coup', 'domination', 'consensus', 'policy'];
+const EVENT_KINDS: WorldEventKind[] = [
+  'election',
+  'coup',
+  'domination',
+  'consensus',
+  'policy',
+  'contact',
+  'war',
+  'peace',
+  'alliance',
+  'revolt',
+  'famine',
+  'crisis',
+];
 
 function emptyEventCounts(): Record<WorldEventKind, number> {
-  return { election: 0, coup: 0, domination: 0, consensus: 0, policy: 0 };
+  const out = {} as Record<WorldEventKind, number>;
+  for (const k of EVENT_KINDS) out[k] = 0;
+  return out;
+}
+
+/** Indicadores do lote de sociedades e se "maior é melhor" em cada um. */
+export const SOCIETY_METRIC_INFO: Record<SocietyMetricKey, { label: string; higherIsBetter: boolean; digits: number }> = {
+  population: { label: 'População', higherIsBetter: true, digits: 0 },
+  gdpPerCapita: { label: 'Produção por pessoa', higherIsBetter: true, digits: 2 },
+  hungerRate: { label: 'Fome', higherIsBetter: false, digits: 3 },
+  gini: { label: 'Desigualdade (Gini)', higherIsBetter: false, digits: 3 },
+  wellbeing: { label: 'Bem-estar', higherIsBetter: true, digits: 3 },
+  tech: { label: 'Tecnologia', higherIsBetter: true, digits: 2 },
+  unrest: { label: 'Descontentamento', higherIsBetter: false, digits: 3 },
+  military: { label: 'Poder militar', higherIsBetter: true, digits: 0 },
+  territory: { label: 'Território', higherIsBetter: true, digits: 1 },
+  capital: { label: 'Capital', higherIsBetter: true, digits: 0 },
+  soil: { label: 'Solo', higherIsBetter: true, digits: 2 },
+  revolts: { label: 'Revoltas', higherIsBetter: false, digits: 2 },
+  famines: { label: 'Anos de fome', higherIsBetter: false, digits: 2 },
+  battlesWon: { label: 'Batalhas vencidas', higherIsBetter: true, digits: 2 },
+  emigrants: { label: 'Emigrantes', higherIsBetter: false, digits: 1 },
+  survived: { label: 'Sobreviveu independente', higherIsBetter: true, digits: 2 },
+};
+
+export const SOCIETY_METRIC_KEYS = Object.keys(SOCIETY_METRIC_INFO) as SocietyMetricKey[];
+
+function societyValue(m: SocietyMetrics | undefined, key: SocietyMetricKey): number {
+  if (!m) return 0;
+  if (key === 'survived') return !m.gone && m.population > 0 && !m.overlord ? 1 : 0;
+  return (m as unknown as Record<string, number>)[key] ?? 0;
+}
+
+function societyStats(
+  activeSpecies: SpeciesConfig[],
+  rows: Array<Record<string, Partial<Record<SocietyMetricKey, number>>> | undefined>,
+): Record<string, Partial<Record<SocietyMetricKey, SocietyStat>>> | undefined {
+  const valid = rows.filter((r): r is Record<string, Partial<Record<SocietyMetricKey, number>>> => Boolean(r));
+  if (valid.length === 0) return undefined;
+  const out: Record<string, Partial<Record<SocietyMetricKey, SocietyStat>>> = {};
+  for (const sp of activeSpecies) out[sp.id] = {};
+  for (const key of SOCIETY_METRIC_KEYS) {
+    const info = SOCIETY_METRIC_INFO[key];
+    const best: Record<string, number> = {};
+    for (const row of valid) {
+      // Quem já não existe não conta como "melhor" em fome ou desigualdade
+      const candidates = activeSpecies.filter((sp) => (row[sp.id]?.population ?? 0) > 0 || key === 'population' || key === 'survived');
+      let bestId: string | null = null;
+      let bestVal = info.higherIsBetter ? -Infinity : Infinity;
+      let tie = false;
+      for (const sp of candidates) {
+        const v = row[sp.id]?.[key] ?? 0;
+        if (info.higherIsBetter ? v > bestVal : v < bestVal) {
+          bestVal = v;
+          bestId = sp.id;
+          tie = false;
+        } else if (v === bestVal) {
+          tie = true;
+        }
+      }
+      if (bestId && !tie) best[bestId] = (best[bestId] ?? 0) + 1;
+    }
+    for (const sp of activeSpecies) {
+      const vals = valid.map((r) => r[sp.id]?.[key] ?? 0);
+      const mean = vals.reduce((a, b) => a + b, 0) / vals.length;
+      const sd = Math.sqrt(vals.reduce((a, b) => a + (b - mean) ** 2, 0) / vals.length);
+      out[sp.id][key] = { mean: round(mean, 4), sd: round(sd, 4), best: best[sp.id] ?? 0 };
+    }
+  }
+  return out;
 }
 
 function median(values: number[]): number | null {
@@ -1939,6 +2168,20 @@ export function summarizeBatch(
     avgFinalConviction: round(convictionSum / n, 4),
     avgConversions: round(conversionsSum / n, 1),
     avgTop10Share: round(top10Sum / n, 4),
+    societyStats: societyStats(
+      activeSpecies,
+      outcomes.map((o) =>
+        o.societyFinal
+          ? Object.fromEntries(
+              Object.entries(o.societyFinal).map(([id, m]) => [
+                id,
+                Object.fromEntries(SOCIETY_METRIC_KEYS.map((k) => [k, societyValue(m, k)])) as Partial<Record<SocietyMetricKey, number>>,
+              ]),
+            )
+          : undefined,
+      ),
+    ),
+    societyRunStats: societyStats(activeSpecies, outcomes.map((o) => o.societyRunAvg)),
   };
 }
 
@@ -1966,6 +2209,8 @@ export async function runBatchMonteCarlo(
 
     let lastSnap = eng.history[0];
     let dominatedAt: number | null = null;
+    const socSum: Record<string, Partial<Record<SocietyMetricKey, number>>> = {};
+    let socYears = 0;
     let totalConversions = 0;
     const eventCounts = emptyEventCounts();
     const leaderTerms: Record<string, number> = {};
@@ -1978,6 +2223,13 @@ export async function runBatchMonteCarlo(
       for (const ev of frame.events) eventCounts[ev.kind] = (eventCounts[ev.kind] || 0) + 1;
       const leader = lastSnap.government?.leaderSpeciesId;
       if (leader) leaderTerms[leader] = (leaderTerms[leader] || 0) + 1;
+      if (lastSnap.societies) {
+        socYears++;
+        for (const [id, m] of Object.entries(lastSnap.societies)) {
+          const row = (socSum[id] ??= {});
+          for (const k of SOCIETY_METRIC_KEYS) row[k] = (row[k] ?? 0) + societyValue(m, k);
+        }
+      }
       if (lastSnap.totalAlive === 0) break;
       // Domínio total ou consenso encerram o mundo: o que importa é quem chegou lá
       if (lastSnap.dominantSpeciesId) {
@@ -2027,6 +2279,17 @@ export async function runBatchMonteCarlo(
       finalAvgConviction: lastSnap.avgConviction ?? 0,
       finalTop10Share: lastSnap.top10Share ?? 0,
       totalConversions,
+      ...(lastSnap.societies
+        ? {
+            societyFinal: structuredClone(lastSnap.societies),
+            societyRunAvg: Object.fromEntries(
+              Object.entries(socSum).map(([id, row]) => [
+                id,
+                Object.fromEntries(SOCIETY_METRIC_KEYS.map((k) => [k, round((row[k] ?? 0) / Math.max(1, socYears), 4)])),
+              ]),
+            ),
+          }
+        : {}),
     });
 
     if ((run + 1) % chunkSize === 0 || run === totalRuns - 1) {

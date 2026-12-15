@@ -1,9 +1,19 @@
 import React, { useRef, useState } from 'react';
 import { Download, FlaskConical, Square } from 'lucide-react';
 import { mainMetric } from '../engine/metrics';
-import { runBatchMonteCarlo } from '../engine/simulator';
+import { SOCIETY_METRIC_INFO, runBatchMonteCarlo } from '../engine/simulator';
+import { SOCIETY_TABLE_KEYS, fmtSociety, societyBatchCsv } from '../engine/societyReport';
 import type { BatchSummary, SimulationRules, SpeciesConfig } from '../engine/types';
 import './batch.css';
+
+const SHORT_LABEL: Partial<Record<string, string>> = {
+  gdpPerCapita: 'Produção/pessoa',
+  gini: 'Gini',
+  unrest: 'Descontent.',
+  military: 'Militar',
+  famines: 'Anos de fome',
+  survived: 'Independente',
+};
 
 const pct = (v: number) => `${Math.round(v * 100)}%`;
 const dec = (v: number, digits = 1) => v.toFixed(digits).replace('.', ',');
@@ -146,7 +156,7 @@ interface BatchLabTabProps {
 
 export const BatchLabTab: React.FC<BatchLabTabProps> = ({ rules, species }) => {
   const [totalRuns, setTotalRuns] = useState(200);
-  const [gensPerRun, setGensPerRun] = useState(65);
+  const [gensPerRun, setGensPerRun] = useState(rules.scenario === 'societies' ? 150 : 65);
   const [running, setRunning] = useState(false);
   const [summary, setSummary] = useState<BatchSummary | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -201,6 +211,10 @@ export const BatchLabTab: React.FC<BatchLabTabProps> = ({ rules, species }) => {
 
   const handleExportCsv = () => {
     if (!summary) return;
+    if (rules.scenario === 'societies') {
+      downloadFile(`colonia-zero-sociedades-${summary.completedRuns}x.csv`, societyBatchCsv(summary, activeSpecies), 'text/csv');
+      return;
+    }
     const spIds = activeSpecies.map((s) => s.id);
     const metricKey = mainMetric(rules.scenario).key;
     const metricCol = metricKey === 'territoryBySpecies' ? 'territory' : metricKey === 'wealthBySpecies' ? 'wealth' : 'metric';
@@ -345,6 +359,79 @@ export const BatchLabTab: React.FC<BatchLabTabProps> = ({ rules, species }) => {
           </>
         );
       }
+      case 'societies': {
+        const st = s.societyStats;
+        const rs = s.societyRunStats;
+        if (!st) return null;
+        const keyBest = (k: (typeof SOCIETY_TABLE_KEYS)[number], src: typeof st) => {
+          const info = SOCIETY_METRIC_INFO[k];
+          let best: string | null = null;
+          let val = info.higherIsBetter ? -Infinity : Infinity;
+          for (const sp of activeSpecies) {
+            const v = src[sp.id]?.[k]?.mean ?? 0;
+            if (info.higherIsBetter ? v > val : v < val) {
+              val = v;
+              best = sp.id;
+            }
+          }
+          return best;
+        };
+        const table = (src: typeof st, title: string) => (
+          <div className="batch-table-wrap">
+            <span className="batch-section-title">{title}</span>
+            <table className="compact-table society-compare">
+              <thead>
+                <tr>
+                  <th>Indicador</th>
+                  {activeSpecies.map((sp) => (
+                    <th key={sp.id} className="num" title={sp.system?.name}>
+                      <span className="legend-dot" style={{ backgroundColor: sp.color }} />
+                      <br />
+                      {sp.name.length > 11 ? `${sp.name.slice(0, 10)}.` : sp.name}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {SOCIETY_TABLE_KEYS.map((k) => {
+                  const best = keyBest(k, src);
+                  return (
+                    <tr key={k}>
+                      <td>{SHORT_LABEL[k] ?? SOCIETY_METRIC_INFO[k].label}</td>
+                      {activeSpecies.map((sp) => {
+                        const v = src[sp.id]?.[k];
+                        return (
+                          <td key={sp.id} className={`num ${best === sp.id ? 'society-best' : ''}`} title={v ? `desvio ${fmtSociety(k, v.sd)} · melhor em ${v.best} mundos` : ''}>
+                            {v ? fmtSociety(k, v.mean) : '—'}
+                            {v && v.best > 0 && activeSpecies.length <= 3 && <small> ({v.best})</small>}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        );
+        return (
+          <>
+            <div className="batch-cards">
+              <StatCard label="Mundos com domínio de um sistema" value={pct(s.dominationRate)} note={`${dominated.length} de ${done}`} />
+              <StatCard label="Guerras por mundo" value={dec(s.avgEventCounts.war ?? 0)} />
+              <StatCard label="Revoltas por mundo" value={dec(s.avgEventCounts.revolt ?? 0)} />
+              <StatCard label="Crises de crédito por mundo" value={dec(s.avgEventCounts.crisis ?? 0)} />
+            </div>
+            <div className="cz-explain cz-premise">
+              ⚖️ Média de {done} mundos com sementes diferentes; {activeSpecies.length <= 3 ? 'entre parênteses' : 'passando o mouse'}, em quantos mundos aquele sistema foi o melhor. Vale só para as premissas
+              e parâmetros deste modelo, não é veredito sobre o mundo real.
+            </div>
+            {table(st, 'No fim de cada mundo')}
+            {rs && table(rs, 'Média ao longo de cada mundo')}
+            <StackedShare title="Fatia média do território no fim" species={activeSpecies} shares={s.avgMetricShareBySpecies} restLabel="Vale livre" />
+          </>
+        );
+      }
       case 'economy-100':
         return (
           <>
@@ -366,7 +453,7 @@ export const BatchLabTab: React.FC<BatchLabTabProps> = ({ rules, species }) => {
       <div className="section-head">
         <span className="section-hint">
           Rode até 200 mundos com as mesmas regras para ver quem vence de verdade. Vence quem tem mais{' '}
-          {scenario === 'territory' ? 'territórios' : scenario === 'economy-100' || scenario === 'politics' ? 'riqueza' : scenario === 'debate' ? 'adeptos' : 'gente'} no fim. Grupos de IA usam a regra local no lote (sem custo de chamadas).
+          {scenario === 'societies' ? 'produção total (pessoas × produção por pessoa)' : scenario === 'territory' ? 'territórios' : scenario === 'economy-100' || scenario === 'politics' ? 'riqueza' : scenario === 'debate' ? 'adeptos' : 'gente'} no fim. Grupos de IA usam a regra local no lote (sem custo de chamadas).
         </span>
       </div>
 
@@ -386,6 +473,8 @@ export const BatchLabTab: React.FC<BatchLabTabProps> = ({ rules, species }) => {
               <option value={45}>45</option>
               <option value={65}>65</option>
               <option value={120}>120</option>
+              <option value={150}>150</option>
+              <option value={200}>200</option>
               <option value={300}>300</option>
             </select>
           </label>

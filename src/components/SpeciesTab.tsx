@@ -18,6 +18,8 @@ import type {
   SpeciesConfig,
 } from '../engine/types';
 import { SliderField, pct } from './RulesTab';
+import { SystemEditor } from './SystemEditor';
+import { SYSTEM_PRESETS } from '../engine/societies';
 import './setup.css';
 
 interface SpeciesTabProps {
@@ -79,6 +81,7 @@ const STANCE_LABEL: Record<ScenarioId, { label: string; placeholder: string }> =
   territory: { label: 'Doutrina da facção', placeholder: 'Ex.: expansionista, toda terra é nossa' },
   debate: { label: 'Posição no debate', placeholder: 'Ex.: a favor, porque...' },
   politics: { label: 'Ideologia do partido', placeholder: 'Ex.: menos imposto e menos Estado' },
+  societies: { label: 'Doutrina da sociedade (entra no prompt da IA)', placeholder: 'Ex.: liberdade econômica acima de tudo' },
 };
 
 /** Família dos modelos usados como lista de reserva quando o servidor de IA não respondeu. */
@@ -150,6 +153,7 @@ export const SpeciesTab: React.FC<SpeciesTabProps> = ({
   const labels = behaviorLabels(v);
   const isLive = mode === 'live';
   const groupWord = v.groupLabel.toLowerCase();
+  const novoWord = /(a|ade|ção|são)$/.test(groupWord) ? 'Nova' : 'Novo';
 
   const patchSpecies = (id: string, patch: Partial<SpeciesConfig>) => {
     onUpdateSpecies(species.map((s) => (s.id === id ? { ...s, ...patch } : s)));
@@ -177,7 +181,7 @@ export const SpeciesTab: React.FC<SpeciesTabProps> = ({
     const id = uniqueId(`custom_${Date.now().toString(36)}`);
     const created: SpeciesConfig = {
       id,
-      name: `Novo ${groupWord} ${species.length + 1}`,
+      name: `${novoWord} ${groupWord} ${species.length + 1}`,
       shortDesc: 'Estratégia personalizada.',
       color: COLOR_SWATCHES[species.length % COLOR_SWATCHES.length],
       accessory: 'none',
@@ -185,6 +189,7 @@ export const SpeciesTab: React.FC<SpeciesTabProps> = ({
       initialCount: 10,
       enabled: true,
       ...(scenario === 'politics' ? { platform: { ...DEFAULT_PLATFORM } } : {}),
+      ...(scenario === 'societies' ? { system: { ...SYSTEM_PRESETS[0], name: 'Sistema próprio' }, behavior: 'always-cooperate' as BehaviorKind, initialCount: 30 } : {}),
     };
     onUpdateSpecies([...species, created]);
     setEditingId(id);
@@ -216,7 +221,7 @@ export const SpeciesTab: React.FC<SpeciesTabProps> = ({
             : `Clique em Editar para ajustar comportamento, ${scenario === 'politics' ? 'plataforma' : 'parâmetros'} e IA de cada ${groupWord}.`}
         </span>
         <button type="button" className="btn-primary-sm" onClick={handleAddSpecies}>
-          <Plus size={14} /> Novo {groupWord}
+          <Plus size={14} /> {novoWord} {groupWord}
         </button>
       </div>
 
@@ -284,14 +289,15 @@ export const SpeciesTab: React.FC<SpeciesTabProps> = ({
               </div>
 
               <div className="cz-species-meta">
-                <span className="cz-behavior-chip">{labels[sp.behavior]}</span>
+                <span className="cz-behavior-chip">{scenario === 'societies' ? (isAi ? 'Governo de IA' : 'Governo de regras') : labels[sp.behavior]}</span>
                 {isAi && family && (
                   <span className="cz-family-chip" style={{ ['--fam' as string]: AI_FAMILY_INFO[family].color }}>
                     {model}
                   </span>
                 )}
                 {scenario === 'politics' && sp.platform && <span className="cz-muted">{sp.platform.name}</span>}
-                {scenario !== 'politics' && sp.stance && <span className="cz-muted cz-ellipsis">“{sp.stance}”</span>}
+                {scenario === 'societies' && sp.system && <span className="cz-muted">{sp.system.name}</span>}
+                {scenario !== 'politics' && scenario !== 'societies' && sp.stance && <span className="cz-muted cz-ellipsis">“{sp.stance}”</span>}
                 {isLive && <span className="cz-meta-count">{countControl}</span>}
               </div>
 
@@ -334,6 +340,18 @@ export const SpeciesTab: React.FC<SpeciesTabProps> = ({
                     <input type="text" value={sp.shortDesc} onChange={(e) => patchSpecies(sp.id, { shortDesc: e.target.value })} />
                   </label>
 
+                  {scenario === 'societies' ? (
+                    <label className="cz-field">
+                      Quem governa
+                      <select
+                        value={sp.behavior === 'ai-agent' ? 'ai-agent' : 'always-cooperate'}
+                        onChange={(e) => patchSpecies(sp.id, { behavior: e.target.value as BehaviorKind })}
+                      >
+                        <option value="always-cooperate">Governo de regras (decide pelo sistema)</option>
+                        <option value="ai-agent">Modelo de IA (escolhe a política a cada mandato)</option>
+                      </select>
+                    </label>
+                  ) : (
                   <label className="cz-field">
                     Comportamento
                     <select value={sp.behavior} onChange={(e) => patchSpecies(sp.id, { behavior: e.target.value as BehaviorKind })}>
@@ -344,6 +362,10 @@ export const SpeciesTab: React.FC<SpeciesTabProps> = ({
                       ))}
                     </select>
                   </label>
+                  )}
+                  {scenario === 'societies' && (
+                    <SystemEditor system={sp.system} onChange={(system) => patchSpecies(sp.id, { system })} />
+                  )}
 
                   {sp.behavior === 'generous-tft' && (
                     <SliderField

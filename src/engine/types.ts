@@ -6,8 +6,10 @@
  * - territory: facções disputam e convertem território (domínio)
  * - debate: bancadas mudam de posição por convencimento (argumentação)
  * - politics: economia com imposto, governo e escolha de líder (modelos políticos)
+ * - societies: sociedades inteiras com sistema econômico próprio (produção, terra, capital,
+ *   fome, tecnologia), cada uma na sua região, e depois contato: comércio, migração e guerra
  */
-export type ScenarioId = 'food-dilemma' | 'economy-100' | 'territory' | 'debate' | 'politics';
+export type ScenarioId = 'food-dilemma' | 'economy-100' | 'territory' | 'debate' | 'politics' | 'societies';
 
 export type Action = 'cooperate' | 'defect';
 
@@ -44,6 +46,58 @@ export interface PolicyPlatform {
   enforcement: number;
 }
 
+/** Como a sociedade decide o que produzir. */
+export type AllocationMode = 'market' | 'plan' | 'commons';
+
+/**
+ * Sistema econômico e político de uma sociedade (cenário "Sociedades"). Cada campo é um
+ * mecanismo da literatura (ver docs/pesquisa-sistemas-economicos.md); os presets
+ * (Capitalismo, Comunismo, Anarquismo...) são só combinações desses números.
+ */
+export interface EconomicSystem {
+  name: string;
+  /** Coordenação: preço (mercado), plano central ou assembleias locais (comuns). */
+  allocation: AllocationMode;
+  /** 0 = capital e terra coletivos; 1 = tudo privado (renda do capital vai para o dono). */
+  privateProperty: number;
+  /** 0 = cada um recebe por necessidade; 1 = renda do trabalho segue o que cada um produziu. */
+  payForWork: number;
+  /** Qualidade da informação de quem decide a produção (0–1). */
+  infoQuality: number;
+  /** Plano: anos de atraso dos dados que o planejador usa. */
+  planLag: number;
+  /** Fração da renda privada recolhida como imposto. */
+  taxRate: number;
+  /** Fração do tesouro devolvida em partes iguais. */
+  redistribution: number;
+  /** Ração mínima garantida a todos (fração da necessidade de comida). */
+  welfareFloor: number;
+  /** Fração do tesouro investida em capital coletivo (máquinas, canais, escolas). */
+  publicInvestment: number;
+  /** Fração do produto gasta em pesquisa. */
+  research: number;
+  /** Taxa de poupança privada (vira capital do próprio poupador). */
+  investRate: number;
+  /** Alavancagem do crédito: acelera o investimento na alta e traz crises. */
+  credit: number;
+  /** Fração do tesouro desviada para a elite. */
+  eliteCapture: number;
+  /** Fiscalização do trabalho e do uso da terra (sanção entre pares ou do Estado). */
+  monitoring: number;
+  /** Ideologia e ajuda mútua: segura o esforço sem pagamento, mais forte em grupo pequeno. */
+  solidarity: number;
+  /** Repressão: segura revoltas, mas tira esforço e inovação. */
+  repression: number;
+  /** Liberdade de sair e de receber imigrantes (0–1). */
+  exitFreedom: number;
+  /** Abertura ao comércio com outras sociedades (0–1). */
+  tradeOpenness: number;
+  /** Fração da população no exército permanente. */
+  militarism: number;
+  /** Disposição de atacar vizinhos quando falta terra ou comida (0–1). */
+  aggression: number;
+}
+
 export interface SpeciesConfig {
   id: string;
   name: string;
@@ -67,6 +121,8 @@ export interface SpeciesConfig {
   initialConviction?: number;
   /** Política: plataforma aplicada quando o grupo governa. */
   platform?: PolicyPlatform;
+  /** Sociedades: sistema econômico e político da sociedade. */
+  system?: EconomicSystem;
   enabled: boolean;
 }
 
@@ -132,6 +188,26 @@ export interface DebateRules {
   consensusPct: number;
 }
 
+export interface SocietyRules {
+  /** Ano em que as sociedades se encontram (0 = ficam isoladas a simulação toda). */
+  contactYear: number;
+  /** Fatia da ilha que é vale central neutro, mais fértil (0–0,5). */
+  valleyShare: number;
+  /** Fertilidade do vale em relação às terras de cada sociedade. */
+  valleyRichness: number;
+  /** Capital privado inicial de cada pessoa (onde há propriedade privada). */
+  initialWealth: number;
+  /** Anos entre uma decisão de governo e a próxima (líder de IA ou de regra). */
+  termYears: number;
+  allowTrade: boolean;
+  allowMigration: boolean;
+  allowWar: boolean;
+  /** Fração do produto que uma sociedade submetida paga ao senhor. */
+  tributeRate: number;
+  /** Descontentamento acima disso pode virar revolta (0–1). */
+  revoltThreshold: number;
+}
+
 export type RegimeKind =
   | 'democracia'
   | 'oligarquia'
@@ -193,6 +269,7 @@ export interface SimulationRules {
   territory: TerritoryRules;
   debate: DebateRules;
   politics: PoliticsRules;
+  societies: SocietyRules;
   vocab: ScenarioVocab;
   seed?: number;
 }
@@ -203,6 +280,7 @@ export type PresetCategory =
   | 'dominio'
   | 'debate'
   | 'politica'
+  | 'sistemas'
   | 'ia'
   | 'meus';
 
@@ -244,6 +322,14 @@ export interface AgentState {
   /** Grupo anterior, quando o agente mudou de lado neste ciclo. */
   convertedFrom?: string;
   isLeader?: boolean;
+  /** Sociedades: habilidade de trabalho (0,5–1,6). */
+  skill?: number;
+  /** Sociedades: comida recebida no último ano, em relação à necessidade (1 = bem alimentado). */
+  fed?: number;
+  /** Sociedades: renda do último ano (trabalho, capital e transferências). */
+  income?: number;
+  /** Sociedades: soldado do exército permanente neste ano. */
+  soldier?: boolean;
 }
 
 export type RoundOutcome =
@@ -325,7 +411,78 @@ export interface GovernmentState {
   lastRevenue: number;
 }
 
-export type WorldEventKind = 'election' | 'coup' | 'domination' | 'consensus' | 'policy';
+export type WorldEventKind =
+  | 'election'
+  | 'coup'
+  | 'domination'
+  | 'consensus'
+  | 'policy'
+  | 'contact'
+  | 'war'
+  | 'peace'
+  | 'alliance'
+  | 'revolt'
+  | 'famine'
+  | 'crisis';
+
+/** Política escolhida pelo governo de uma sociedade para o mandato. */
+export type SocietyPolicyId =
+  | 'manter'
+  | 'investir'
+  | 'bem-estar'
+  | 'pesquisa'
+  | 'armar'
+  | 'comerciar'
+  | 'fechar'
+  | 'paz'
+  | 'atacar'
+  | 'alianca';
+
+/** Indicadores de uma sociedade num ano (cenário "Sociedades"). */
+export interface SocietyMetrics {
+  population: number;
+  /** Produção (comida + bens) por pessoa no ano. */
+  gdpPerCapita: number;
+  foodPerCapita: number;
+  /** Fatia da população que comeu menos de 80% do necessário. */
+  hungerRate: number;
+  /** Desigualdade da renda do ano (0 = todos iguais). */
+  gini: number;
+  /** Bem-estar médio (comida e bens, 0–1). */
+  wellbeing: number;
+  /** Produtividade tecnológica (começa em 1). */
+  tech: number;
+  /** Descontentamento (0–1). */
+  unrest: number;
+  /** Poder militar (lei quadrática de Lanchester). */
+  military: number;
+  soldiers: number;
+  /** Parcelas de terra controladas. */
+  territory: number;
+  /** Capital total (privado + coletivo). */
+  capital: number;
+  /** Fertilidade média das terras (1 = solo inteiro; cai com uso excessivo). */
+  soil: number;
+  /** Fatia da mão de obra na produção de comida. */
+  foodLaborShare: number;
+  /** Sociedade a quem paga tributo (submissão), ou nulo. */
+  overlord: string | null;
+  atWarWith: string[];
+  allies: string[];
+  /** Política do mandato atual. */
+  policy: SocietyPolicyId;
+  policyTarget: string | null;
+  /** Contadores acumulados desde o início. */
+  revolts: number;
+  famines: number;
+  crises: number;
+  battlesWon: number;
+  battlesLost: number;
+  emigrants: number;
+  immigrants: number;
+  /** Sociedade absorvida por outra (anexada) ou extinta. */
+  gone: boolean;
+}
 
 export interface WorldEvent {
   kind: WorldEventKind;
@@ -361,6 +518,8 @@ export interface GenerationSnapshot {
   dominantSpeciesId: string | null;
   government: GovernmentState | null;
   aiThoughts: AiThoughtLog[];
+  /** Sociedades: indicadores de cada sociedade no ano. */
+  societies?: Record<string, SocietyMetrics>;
 }
 
 export interface GenerationFrame {
@@ -371,6 +530,8 @@ export interface GenerationFrame {
   convertedAgentIds: number[];
   /** Dono de cada ponto ao fim do ciclo (território). */
   spotOwners: Array<string | null>;
+  /** Sociedades: fertilidade de cada parcela (0–2) para o tamanho dos recursos na ilha. */
+  spotLevels?: number[];
   events: WorldEvent[];
   snapshot: GenerationSnapshot;
   agentsAfter: AgentState[];
@@ -454,6 +615,36 @@ export interface BatchRunOutcome {
   finalTop10Share: number;
   /** Soma das mudanças de grupo ao longo do mundo. */
   totalConversions: number;
+  /** Sociedades: indicadores de cada sociedade no último ano. */
+  societyFinal?: Record<string, SocietyMetrics>;
+  /** Sociedades: médias de cada sociedade ao longo do mundo inteiro. */
+  societyRunAvg?: Record<string, Partial<Record<SocietyMetricKey, number>>>;
+}
+
+/** Indicadores numéricos que o lote compara entre sociedades. */
+export type SocietyMetricKey =
+  | 'population'
+  | 'gdpPerCapita'
+  | 'hungerRate'
+  | 'gini'
+  | 'wellbeing'
+  | 'tech'
+  | 'unrest'
+  | 'military'
+  | 'territory'
+  | 'capital'
+  | 'soil'
+  | 'revolts'
+  | 'famines'
+  | 'battlesWon'
+  | 'emigrants'
+  | 'survived';
+
+export interface SocietyStat {
+  mean: number;
+  sd: number;
+  /** Em quantos mundos esta sociedade teve o melhor valor deste indicador. */
+  best: number;
 }
 
 export interface BatchSummary {
@@ -486,6 +677,10 @@ export interface BatchSummary {
   avgFinalConviction: number;
   avgConversions: number;
   avgTop10Share: number;
+  /** Sociedades: média, desvio e "melhor em" de cada indicador no fim, por sociedade. */
+  societyStats?: Record<string, Partial<Record<SocietyMetricKey, SocietyStat>>>;
+  /** Sociedades: mesma coisa com a média ao longo de cada mundo. */
+  societyRunStats?: Record<string, Partial<Record<SocietyMetricKey, SocietyStat>>>;
 }
 
 /** Estado salvo do motor (versão 1): continua a simulação exatamente de onde parou. */
@@ -504,4 +699,6 @@ export interface EngineSaveState {
   publicBoost: number;
   termStartWealth: Array<[number, number]>;
   dominanceAnnounced: string | null;
+  /** Sociedades: estado de cada sociedade e da terra. */
+  societyWorld?: unknown;
 }

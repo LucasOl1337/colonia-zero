@@ -49,6 +49,13 @@ export const EVENT_STYLE: Record<WorldEventKind, { color: string; label: string 
   coup: { color: '#dc2626', label: 'GOLPE' },
   domination: { color: '#d97706', label: 'DOMÍNIO' },
   consensus: { color: '#16a34a', label: 'CONSENSO' },
+  contact: { color: '#0d9488', label: 'CONTATO' },
+  war: { color: '#dc2626', label: 'GUERRA' },
+  peace: { color: '#16a34a', label: 'PAZ' },
+  alliance: { color: '#2563eb', label: 'ALIANÇA' },
+  revolt: { color: '#e11d48', label: 'REVOLTA' },
+  famine: { color: '#78350f', label: 'FOME' },
+  crisis: { color: '#a16207', label: 'CRISE' },
 };
 
 // -----------------------------------------------------------------------------

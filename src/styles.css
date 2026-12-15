@@ -1825,3 +1825,28 @@ label {
   .hud-dock .dock-play-btn { justify-content: center; min-width: 56px; }
   .species-actions { gap: 3px; }
 }
+
+/* ---------------------------- Sociedades ---------------------------- */
+.society-panel { width: 360px; max-height: calc(100vh - 110px); overflow-y: auto; }
+.society-metric-row { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.society-metric-row .mini-chip { font-size: 10.5px; padding: 2px 7px; }
+.society-table { width: 100%; margin-top: 6px; border-collapse: collapse; font-size: 11px; }
+.society-table th { font-weight: 600; color: var(--text-muted); text-align: right; padding: 1px 4px; }
+.society-table td { text-align: right; padding: 1px 4px; font-family: 'JetBrains Mono', monospace; }
+.society-table td:first-child, .society-table th:first-child { text-align: left; width: 14px; }
+.society-table tr.is-gone td { opacity: 0.45; text-decoration: line-through; }
+.society-table tr.society-status td { font-family: inherit; text-align: left; color: var(--text-muted); font-size: 10.5px; padding-bottom: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 300px; }
+.society-premise { margin-top: 4px; font-size: 10.5px; color: var(--text-muted); }
+.cz-premise { background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 8px; padding: 8px 10px; }
+.cz-system-group { margin-top: 6px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; font-size: 10px; }
+.society-best { font-weight: 700; color: #0f766e; }
+.batch-results .compact-table.society-compare { font-size: 10.5px; table-layout: auto; }
+.batch-results .compact-table.society-compare th { font-size: 9px; padding: 2px 2px; text-transform: none; }
+.batch-results .compact-table.society-compare td { padding: 2px 2px; white-space: nowrap; }
+.batch-results .compact-table.society-compare td:first-child { white-space: normal; min-width: 70px; max-width: 92px; }
+.society-compare td small { color: var(--text-muted); font-size: 9px; }
+@media (max-width: 760px) {
+  .society-panel { width: auto; }
+  .society-table tr.society-status { display: none; }
+  .society-metric-row { flex-wrap: nowrap; overflow-x: auto; }
+}

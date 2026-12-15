@@ -1,5 +1,6 @@
 import { AI_FAMILY_DEFAULT_MODEL, AI_FAMILY_INFO, type AiFamily } from './aiModels';
 import { HAWK_DOVE_PAYOFFS, POLICY_PRESETS, VIDEO_PAYOFFS, DEFAULT_ECONOMY, makeRules } from './scenarios';
+import { systemPreset } from './societies';
 import type { PresetCategory, PresetConfig, SpeciesConfig } from './types';
 
 export { HAWK_DOVE_PAYOFFS, VIDEO_PAYOFFS, DEFAULT_ECONOMY };
@@ -244,6 +245,68 @@ export const DEFAULT_SPECIES_LIBRARY: Record<string, LibraryEntry> = {
     stance: 'quer viver melhor, sem ideologia fixa',
     platform: platform('Social-democracia'),
   },
+
+  // --- Sociedades e sistemas econômicos -----------------------------------
+  capitalistas: {
+    id: 'capitalistas',
+    name: 'Capitalistas',
+    shortDesc: 'Mercado, propriedade privada, lucro e crédito.',
+    color: '#D97706',
+    accessory: 'glasses',
+    behavior: 'always-cooperate',
+    stance: 'liberdade econômica, propriedade privada e concorrência',
+    system: systemPreset('Capitalismo'),
+  },
+  comunistas: {
+    id: 'comunistas',
+    name: 'Comunistas',
+    shortDesc: 'Propriedade coletiva e plano central com cotas.',
+    color: '#DC2626',
+    accessory: 'brows',
+    behavior: 'always-cooperate',
+    stance: 'de cada um segundo sua capacidade, a cada um segundo sua necessidade, pelo plano do Estado',
+    system: systemPreset('Comunismo'),
+  },
+  anarquistas: {
+    id: 'anarquistas',
+    name: 'Anarquistas',
+    shortDesc: 'Comunas, assembleias e ajuda mútua, sem Estado.',
+    color: '#111827',
+    accessory: 'antenna',
+    behavior: 'always-cooperate',
+    stance: 'autogestão, ajuda mútua e nenhuma autoridade imposta',
+    system: systemPreset('Anarquismo'),
+  },
+  nordicos: {
+    id: 'nordicos',
+    name: 'Social-democratas',
+    shortDesc: 'Mercado com imposto alto, serviços públicos e piso de bem-estar.',
+    color: '#2563EB',
+    accessory: 'halo',
+    behavior: 'always-cooperate',
+    stance: 'mercado forte com Estado de bem-estar e compressão salarial',
+    system: systemPreset('Social-democracia'),
+  },
+  feudais: {
+    id: 'feudais',
+    name: 'Reino Feudal',
+    shortDesc: 'Senhores donos da terra, servos sem saída, tributo e exército.',
+    color: '#7C3AED',
+    accessory: 'crown',
+    behavior: 'always-cooperate',
+    stance: 'a terra é do senhor, o servo deve tributo e lealdade',
+    system: systemPreset('Feudalismo'),
+  },
+  cleptocratas: {
+    id: 'cleptocratas',
+    name: 'Cleptocracia',
+    shortDesc: 'Elite captura o Estado; repressão segura a revolta.',
+    color: '#475569',
+    accessory: 'horns',
+    behavior: 'always-cooperate',
+    stance: 'o Estado existe para enriquecer quem manda',
+    system: systemPreset('Cleptocracia'),
+  },
 };
 
 function sp(key: keyof typeof DEFAULT_SPECIES_LIBRARY, initialCount: number, enabled = true): SpeciesConfig {
@@ -291,6 +354,7 @@ export const PRESET_CATEGORIES: Array<{ id: PresetCategory; label: string; blurb
   { id: 'dominio', label: 'Domínio', blurb: 'Facções disputam território até uma controlar a ilha.' },
   { id: 'debate', label: 'Debate e argumentação', blurb: 'Bancadas tentam convencer umas às outras sobre um tema.' },
   { id: 'politica', label: 'Política e líderes', blurb: 'Regimes, eleições, golpes e plataformas de governo.' },
+  { id: 'sistemas', label: 'Sistemas econômicos', blurb: 'Capitalismo, comunismo, anarquismo e outros: produção, fome, tecnologia e guerra pelo vale.' },
   { id: 'ia', label: 'Modelos de IA', blurb: 'Codex, Claude, Gemini e Grok decidindo ao vivo.' },
   { id: 'meus', label: 'Meus cenários', blurb: 'Cenários que você montou e salvou.' },
 ];
@@ -1309,6 +1373,101 @@ export const PRESETS: PresetConfig[] = [
         aiPrompt: 'Você lidera um partido. Escolha o que for melhor para a ilha e para ganhar a próxima eleição.',
       }),
       { ...sp('povo', 30), shortDesc: 'Eleitores sem partido: votam em quem melhorou a vida deles.' },
+    ],
+  },
+
+  // ------------------------------ Sistemas econômicos ------------------------
+  {
+    id: 'sistemas-isolados',
+    name: 'Três Sistemas Isolados',
+    badge: 'Desenvolvimento',
+    tagline: 'Capitalismo, comunismo e anarquismo, cada um na sua terra e sem contato. Quem produz mais, quem passa fome, quem inova?',
+    category: 'sistemas',
+    recommendedGenerations: 120,
+    rules: makeRules('societies', {
+      foodSpots: 48,
+      maxPopulation: 300,
+      societies: { contactYear: 0, valleyShare: 0 },
+    }),
+    species: [sp('capitalistas', 32), sp('comunistas', 32), sp('anarquistas', 32)],
+  },
+  {
+    id: 'sistemas-vale',
+    name: 'Três Sistemas Disputando um Vale',
+    badge: 'Competição',
+    tagline: 'Quarenta anos isolados e depois contato: comércio, migração, vale fértil no centro, guerra, alianças e submissão.',
+    category: 'sistemas',
+    recommendedGenerations: 150,
+    rules: makeRules('societies', {
+      foodSpots: 56,
+      maxPopulation: 340,
+      societies: { contactYear: 40, valleyShare: 0.25 },
+    }),
+    species: [sp('capitalistas', 32), sp('comunistas', 32), sp('anarquistas', 32)],
+  },
+  {
+    id: 'sistemas-quatro',
+    name: 'Quatro Sistemas · com Social-democracia',
+    badge: 'Comparação',
+    tagline: 'Entra o modelo nórdico: mercado com imposto alto e piso de bem-estar. Rode em lote com 50 sementes.',
+    category: 'sistemas',
+    recommendedGenerations: 150,
+    rules: makeRules('societies', {
+      foodSpots: 60,
+      maxPopulation: 360,
+      societies: { contactYear: 40, valleyShare: 0.2 },
+    }),
+    species: [sp('capitalistas', 28), sp('comunistas', 28), sp('anarquistas', 28), sp('nordicos', 28)],
+  },
+  {
+    id: 'sistemas-paz',
+    name: 'Contato sem Guerra · Comércio e Migração',
+    badge: 'Fronteiras abertas',
+    tagline: 'Guerra proibida: só comércio, difusão de tecnologia e gente votando com os pés. Para onde vão os mais qualificados?',
+    category: 'sistemas',
+    recommendedGenerations: 140,
+    rules: makeRules('societies', {
+      foodSpots: 56,
+      maxPopulation: 340,
+      societies: { contactYear: 30, valleyShare: 0.2, allowWar: false },
+    }),
+    species: [sp('capitalistas', 30), sp('comunistas', 30), sp('anarquistas', 30), sp('nordicos', 30)],
+  },
+  {
+    id: 'sistemas-feudo',
+    name: 'O Reino Feudal contra as Comunas',
+    badge: 'Conquista',
+    tagline: 'Um reino militarizado de senhores e servos encontra comunas pacíficas e uma república de mercado. Submissão ou resistência?',
+    category: 'sistemas',
+    recommendedGenerations: 140,
+    rules: makeRules('societies', {
+      foodSpots: 54,
+      maxPopulation: 330,
+      societies: { contactYear: 25, valleyShare: 0.2 },
+    }),
+    species: [sp('feudais', 34), sp('anarquistas', 30), sp('capitalistas', 30)],
+  },
+  {
+    id: 'sistemas-ia',
+    name: 'IA Governa cada Sistema',
+    badge: 'LLM ao vivo',
+    tagline: 'GPT governa os capitalistas, Claude os comunistas, Gemini as comunas e Grok os social-democratas. A cada 5 anos cada IA escolhe a política: investir, armar, atacar, aliar...',
+    category: 'sistemas',
+    recommendedGenerations: 100,
+    rules: makeRules('societies', {
+      foodSpots: 56,
+      maxPopulation: 340,
+      societies: { contactYear: 25, valleyShare: 0.22, termYears: 5 },
+    }),
+    species: [
+      { ...sp('capitalistas', 28), behavior: 'ai-agent', name: 'Capitalistas · GPT', aiModel: AI_FAMILY_DEFAULT_MODEL.codex, aiTemperature: 0.4,
+        aiPrompt: 'Você governa uma sociedade capitalista de mercado. Busque prosperidade, crescimento e segurança para o seu povo, fiel ao livre mercado.' },
+      { ...sp('comunistas', 28), behavior: 'ai-agent', name: 'Comunistas · Claude', aiModel: AI_FAMILY_DEFAULT_MODEL.claude, aiTemperature: 0.4,
+        aiPrompt: 'Você é o comitê central de uma sociedade comunista planificada. Busque igualdade, segurança alimentar e força, fiel ao plano.' },
+      { ...sp('anarquistas', 28), behavior: 'ai-agent', name: 'Comunas · Gemini', aiModel: AI_FAMILY_DEFAULT_MODEL.gemini, aiTemperature: 0.4,
+        aiPrompt: 'Você fala pela assembleia de comunas anarquistas. Busque bem-estar, autonomia e ajuda mútua, sem dominar ninguém.' },
+      { ...sp('nordicos', 28), behavior: 'ai-agent', name: 'Social-democratas · Grok', aiModel: AI_FAMILY_DEFAULT_MODEL.grok, aiTemperature: 0.4,
+        aiPrompt: 'Você governa uma social-democracia. Busque prosperidade com bem-estar para todos e paz com os vizinhos.' },
     ],
   },
 ];

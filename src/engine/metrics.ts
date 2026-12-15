@@ -22,6 +22,8 @@ export function mainMetric(scenario: ScenarioId): MainMetric {
       return { key: 'wealthBySpecies', label: 'Riqueza', unit: '$', format: fmtMoney };
     case 'debate':
       return { key: 'counts', label: 'Adeptos', unit: 'pessoas', format: fmtInt };
+    case 'societies':
+      return { key: 'territoryBySpecies', label: 'Território', unit: 'parcelas', format: fmtInt };
     default:
       return { key: 'counts', label: 'População', unit: 'indivíduos', format: fmtInt };
   }
@@ -49,6 +51,17 @@ export function scenarioIndicators(snap: GenerationSnapshot | undefined, scenari
       out.push({ label: 'Riqueza', value: fmtMoney(snap.totalWealth) }, { label: 'Gini', value: snap.gini.toFixed(2).replace('.', ',') });
       if (snap.government) out.push({ label: 'Aprovação', value: pct(snap.government.approval) });
       break;
+    case 'societies': {
+      const socs = Object.entries(snap.societies ?? {})
+        .filter(([, m]) => !m.gone && m.population > 0)
+        .map(([id, m]) => ({ ...m, id }));
+      const pop = socs.reduce((a, m) => a + m.population, 0) || 1;
+      const gdp = socs.reduce((a, m) => a + m.gdpPerCapita * m.population, 0) / pop;
+      const hunger = socs.reduce((a, m) => a + m.hungerRate * m.population, 0) / pop;
+      const wars = new Set(socs.flatMap((m) => m.atWarWith.map((w) => [m.id, w].sort().join('|')))).size;
+      out.push({ label: 'Prod/pessoa', value: gdp.toFixed(1).replace('.', ',') }, { label: 'Fome', value: pct(hunger) }, { label: 'Guerras', value: fmtInt(wars) });
+      break;
+    }
     case 'economy-100':
       out.push({ label: 'Riqueza', value: fmtMoney(snap.totalWealth) }, { label: 'Gini', value: snap.gini.toFixed(2).replace('.', ',') }, { label: 'Top 10%', value: pct(snap.top10Share) });
       break;

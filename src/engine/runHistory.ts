@@ -51,6 +51,7 @@ export type MainMetricKey = 'counts' | 'territoryBySpecies' | 'wealthBySpecies';
 
 export function mainMetricOf(scenario: ScenarioId): { key: MainMetricKey; label: string; unit: string } {
   if (scenario === 'territory') return { key: 'territoryBySpecies', label: 'Territórios', unit: 'territórios' };
+  if (scenario === 'societies') return { key: 'territoryBySpecies', label: 'Território', unit: 'parcelas' };
   if (usesWealth(scenario)) return { key: 'wealthBySpecies', label: 'Riqueza', unit: 'R$' };
   if (scenario === 'debate') return { key: 'counts', label: 'Membros por bancada', unit: 'membros' };
   return { key: 'counts', label: 'População', unit: 'vivos' };
@@ -308,6 +309,18 @@ export function summarizeRun(rec: RunRecord): string {
       const coups = g.coups > 0 ? `, ${g.coups} ${g.coups === 1 ? 'golpe' : 'golpes'}` : '';
       return `${regime}: ${speciesName(rec, g.leaderSpeciesId)} no poder ${after} (${terms}${coups}), aprovação ${pct(g.approval)}, ${gini}; maior fatia da riqueza com ${top.name} (${pct(share)}).`;
     }
+    case 'societies': {
+      const socs = rec.config.species
+        .filter((sp) => L.societies?.[sp.id])
+        .map((sp) => ({ sp, m: L.societies![sp.id] }))
+        .filter((x) => !x.m.gone && x.m.population > 0);
+      if (socs.length === 0) return `Nenhuma sociedade sobreviveu ${after}.`;
+      const richest = [...socs].sort((a, b) => b.m.gdpPerCapita - a.m.gdpPerCapita)[0];
+      const biggest = [...socs].sort((a, b) => b.m.territory - a.m.territory)[0];
+      const equal = [...socs].sort((a, b) => a.m.gini - b.m.gini)[0];
+      const dom = L.dominantSpeciesId ? `${speciesName(rec, L.dominantSpeciesId)} domina a ilha; ` : '';
+      return `${dom}${after}: maior produção por pessoa em ${richest.sp.name} (${richest.m.gdpPerCapita.toFixed(1)}), mais território com ${biggest.sp.name} (${biggest.m.territory} parcelas), menor desigualdade em ${equal.sp.name} (Gini ${equal.m.gini.toFixed(2)}).`;
+    }
     case 'economy-100':
       return `Riqueza ${after}: ${pct(share)} com ${top.name}; Gini ${L.gini.toFixed(2)} e o top 10% detém ${pct(L.top10Share)}.`;
     default: {
@@ -491,6 +504,7 @@ const SCENARIO_TAGS: Record<ScenarioId, string[]> = {
   territory: ['domínio', 'guerra', 'território', 'estratégia'],
   debate: ['debate', 'argumentação', 'polarização', 'persuasão'],
   politics: ['política', 'eleições', 'regimes políticos', 'governo'],
+  societies: ['capitalismo', 'comunismo', 'anarquismo', 'sistemas econômicos', 'simulação'],
 };
 
 function aiFamilies(rec: RunRecord): string[] {
@@ -515,6 +529,10 @@ function titleHook(rec: RunRecord): string {
     case 'politics': {
       const regime = REGIME_INFO[rec.config.rules.politics.regime]?.label ?? 'Política';
       return versus ? `${versus} na ${lower(regime)}: quem governa?` : `${regime} simulada: quem governa?`;
+    }
+    case 'societies': {
+      const sys = rec.config.species.filter((s) => s.enabled && s.initialCount > 0).map((s) => s.system?.name.replace(/ \(.*\)$/, '') ?? s.name);
+      return versus ? `${versus} governam sistemas econômicos: quem prospera?` : `${sys.slice(0, 3).join(' × ')}${sys.length > 3 ? ' e mais' : ''}: quem prospera?`;
     }
     case 'economy-100':
       return versus ? `${versus} numa economia: quem fica rico?` : `Todos começam iguais: quem fica rico?`;
@@ -580,6 +598,14 @@ function rulesHighlights(rec: RunRecord): string[] {
       if (r.politics.aiLeaderChoosesPolicy) out.push('líder de IA escolhe a própria plataforma');
       break;
     }
+    case 'societies': {
+      const sy = r.societies;
+      out.push(sy.contactYear > 0 ? `isoladas até o ano ${sy.contactYear}, depois disputam o vale` : 'sociedades isoladas, sem contato');
+      const rules = [sy.allowTrade && 'comércio', sy.allowMigration && 'migração', sy.allowWar && 'guerra'].filter(Boolean);
+      if (sy.contactYear > 0) out.push(rules.length ? `contato com ${rules.join(', ')}` : 'contato sem comércio, migração nem guerra');
+      out.push('resultado vale só para as premissas do modelo');
+      break;
+    }
   }
   if (r.seed !== undefined) out.push(`semente ${r.seed}`);
   return out;
@@ -599,6 +625,13 @@ function buildChapters(rec: RunRecord, spg: number): string {
     election: 3,
     lead: 3,
     policy: 4,
+    contact: 2,
+    war: 1,
+    peace: 3,
+    alliance: 3,
+    revolt: 1,
+    famine: 2,
+    crisis: 3,
     start: 5,
     end: 5,
   };
@@ -750,6 +783,13 @@ const MILESTONE_PRIORITY: Record<MilestoneKind, number> = {
   election: 3,
   lead: 3,
   policy: 4,
+  contact: 2,
+  war: 1,
+  peace: 3,
+  alliance: 3,
+  revolt: 1,
+  famine: 2,
+  crisis: 3,
   start: 5,
   end: 5,
 };

@@ -221,6 +221,9 @@ function sayInstruction(item: AiDecisionRequestItem): string {
     return 'Em "say", escreva o seu argumento sobre o tema em uma frase (até 28 palavras).';
   }
   if (item.kind === 'vote') return 'Em "say", diga em uma frase curta por que vota assim.';
+  if (item.kind === 'policy' && item.scenario === 'societies') {
+    return 'Em "say", explique ao seu povo em uma frase curta (até 20 palavras) por que escolheu essa política.';
+  }
   if (item.kind === 'policy') return 'Em "say", diga em uma frase curta o que pretende com essa plataforma.';
   return 'Em "say", dê o motivo em uma frase curta (até 16 palavras).';
 }

@@ -27,7 +27,9 @@ describe('lote: campos por mundo', () => {
       expect(o.endGeneration).toBe(o.generationsRun);
       expect(o.endGeneration).toBeGreaterThan(0);
       expect(o.endGeneration).toBeLessThanOrEqual(gens);
-      expect(Object.keys(o.eventCounts).sort()).toEqual(['consensus', 'coup', 'domination', 'election', 'policy']);
+      expect(Object.keys(o.eventCounts).sort()).toEqual(
+        ['alliance', 'consensus', 'contact', 'coup', 'crisis', 'domination', 'election', 'famine', 'peace', 'policy', 'revolt', 'war'],
+      );
       expect(Object.keys(o.finalMetricBySpecies).sort()).toEqual([...ids].sort());
       expect(o.finalAvgConviction).toBeGreaterThanOrEqual(0);
       expect(o.finalAvgConviction).toBeLessThanOrEqual(1);

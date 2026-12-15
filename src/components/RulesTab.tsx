@@ -10,6 +10,7 @@ import type {
   RegimeKind,
   ScenarioVocab,
   SimulationRules,
+  SocietyRules,
   SpeciesConfig,
   TerritoryRules,
 } from '../engine/types';
@@ -95,6 +96,9 @@ export const RulesTab: React.FC<RulesTabProps> = ({ rules, onChangeRules, mode =
   const patchDebate = (p: Partial<DebateRules>) => patch({ debate: { ...rules.debate, ...p } });
   const patchPolitics = (p: Partial<PoliticsRules>) => patch({ politics: { ...rules.politics, ...p } });
   const patchVocab = (p: Partial<ScenarioVocab>) => patch({ vocab: { ...rules.vocab, ...p } });
+  const patchSocieties = (p: Partial<SocietyRules>) => patch({ societies: { ...rules.societies, ...p } });
+  const isSocieties = scenario === 'societies';
+  const soc = rules.societies;
 
   const setSeed = (seed: number | undefined) => {
     const next: SimulationRules = { ...rules };
@@ -130,18 +134,26 @@ export const RulesTab: React.FC<RulesTabProps> = ({ rules, onChangeRules, mode =
           value={rules.foodSpots}
           min={4}
           max={80}
-          hint="Cada ponto recebe até duas pessoas por ciclo."
+          tag={isSocieties ? restartTag : undefined}
+          hint={isSocieties ? 'Parcelas de terra da ilha, repartidas entre as sociedades e o vale.' : 'Cada ponto recebe até duas pessoas por ciclo.'}
           onChange={(n) => patch({ foodSpots: n })}
         />
         <SliderField
           label="População máxima"
           value={rules.maxPopulation}
           min={10}
-          max={400}
+          max={isSocieties ? 600 : 400}
           step={5}
-          hint={hasFixedPopulation(scenario) ? 'Teto de segurança; neste cenário a população não cresce.' : 'Teto de nascimentos.'}
+          hint={
+            isSocieties
+              ? 'Teto da ilha; cada sociedade cresce até a fatia proporcional à terra que controla.'
+              : hasFixedPopulation(scenario)
+                ? 'Teto de segurança; neste cenário a população não cresce.'
+                : 'Teto de nascimentos.'
+          }
           onChange={(n) => patch({ maxPopulation: n })}
         />
+        {!isSocieties && (<>
         <SliderField
           label="Rodadas por encontro (memória)"
           value={rules.roundsPerEncounter}
@@ -172,6 +184,7 @@ export const RulesTab: React.FC<RulesTabProps> = ({ rules, onChangeRules, mode =
             onChange={(n) => patch({ mutationRate: n })}
           />
         )}
+        </>)}
         <div className="cz-inline-field">
           <label className="cz-check">
             <input
@@ -338,6 +351,45 @@ export const RulesTab: React.FC<RulesTabProps> = ({ rules, onChangeRules, mode =
               </label>
             </>
           )}
+        </div>
+      )}
+
+      {/* ----------------------------- Sociedades -------------------------- */}
+      {isSocieties && (
+        <div className="rules-group">
+          <div className="group-title">Mundo das sociedades</div>
+          <div className="cz-explain cz-premise">
+            ⚖️ O resultado vale só para as premissas deste modelo, não prova que um sistema é melhor no mundo real. Cada
+            sistema é um conjunto de parâmetros (aba de grupos → Editar) e você pode mudar tudo. Mecanismos e fontes em
+            docs/pesquisa-sistemas-economicos.md.
+          </div>
+          <SliderField
+            label="Ano do contato"
+            value={soc.contactYear}
+            min={0}
+            max={200}
+            format={(n) => (n === 0 ? 'nunca (isoladas)' : `ano ${n}`)}
+            hint="Até lá cada sociedade se desenvolve sozinha; depois o vale abre e vem comércio, migração e guerra."
+            onChange={(n) => patchSocieties({ contactYear: n })}
+          />
+          <SliderField label="Vale central neutro" value={soc.valleyShare} min={0} max={0.5} step={0.01} format={pct} tag={restartTag} hint="Fatia da ilha que começa sem dono." onChange={(n) => patchSocieties({ valleyShare: n })} />
+          <SliderField label="Fertilidade do vale" value={soc.valleyRichness} min={0.5} max={3} step={0.05} format={(n) => `×${n.toFixed(2)}`} tag={restartTag} hint="Em relação à terra de cada sociedade." onChange={(n) => patchSocieties({ valleyRichness: n })} />
+          <SliderField label="Capital inicial por pessoa" value={soc.initialWealth} min={0} max={20} step={0.5} tag={restartTag} hint="Fica com cada pessoa ou com o coletivo, conforme a propriedade do sistema." onChange={(n) => patchSocieties({ initialWealth: n })} />
+          <SliderField label="Mandato do governo" value={soc.termYears} min={1} max={20} format={(n) => `${n} ano${n === 1 ? '' : 's'}`} hint="De quanto em quanto tempo cada governo (IA ou regra) escolhe a política." onChange={(n) => patchSocieties({ termYears: n })} />
+          <SliderField label="Tributo de quem se submete" value={soc.tributeRate} min={0} max={0.6} step={0.01} format={pct} hint="Fatia da produção paga ao vencedor." onChange={(n) => patchSocieties({ tributeRate: n })} />
+          <SliderField label="Limite de revolta" value={soc.revoltThreshold} min={0.1} max={0.9} step={0.01} format={pct} hint="Descontentamento (fome, desigualdade, desvio, repressão, submissão) acima disso pode virar revolta." onChange={(n) => patchSocieties({ revoltThreshold: n })} />
+          <label className="cz-check">
+            <input type="checkbox" checked={soc.allowTrade} onChange={(e) => patchSocieties({ allowTrade: e.target.checked })} />
+            Comércio entre sociedades (ganho mútuo e difusão de tecnologia)
+          </label>
+          <label className="cz-check">
+            <input type="checkbox" checked={soc.allowMigration} onChange={(e) => patchSocieties({ allowMigration: e.target.checked })} />
+            Migração (gente sai de onde vive pior, os mais habilidosos primeiro)
+          </label>
+          <label className="cz-check">
+            <input type="checkbox" checked={soc.allowWar} onChange={(e) => patchSocieties({ allowWar: e.target.checked })} />
+            Guerra, conquista e submissão
+          </label>
         </div>
       )}
 

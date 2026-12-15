@@ -8,6 +8,7 @@ import type {
   ScenarioId,
   ScenarioVocab,
   SimulationRules,
+  SocietyRules,
   TerritoryRules,
 } from './types';
 
@@ -90,6 +91,19 @@ export const DEFAULT_POLITICS: PoliticsRules = {
   aiLeaderChoosesPolicy: true,
 };
 
+export const DEFAULT_SOCIETIES: SocietyRules = {
+  contactYear: 40,
+  valleyShare: 0.25,
+  valleyRichness: 1.6,
+  initialWealth: 4,
+  termYears: 5,
+  allowTrade: true,
+  allowMigration: true,
+  allowWar: true,
+  tributeRate: 0.2,
+  revoltThreshold: 0.45,
+};
+
 /** Plataformas prontas: servem aos grupos e são as opções de um líder de IA. */
 export const POLICY_PRESETS: PolicyPlatform[] = [
   { name: 'Estado mínimo', taxRate: 0.08, redistribution: 0.1, favoritism: 0, enforcement: 0.2 },
@@ -151,6 +165,10 @@ export const SCENARIO_INFO: Record<ScenarioId, { label: string; summary: string 
   politics: {
     label: 'Política e escolha de líder',
     summary: 'Economia com imposto e governo: o regime define quem manda e como.',
+  },
+  societies: {
+    label: 'Sociedades e sistemas econômicos',
+    summary: 'Sociedades inteiras (capitalismo, plano central, comunas...) produzem, comem, inovam e depois disputam o vale.',
   },
 };
 
@@ -215,21 +233,34 @@ export const DEFAULT_VOCAB: Record<ScenarioId, ScenarioVocab> = {
     context:
       'Sociedade com governo: os cidadãos produzem em duplas. Contribuir é trabalhar e pagar imposto; quando os dois contribuem, ambos ganham. Sonegar é levar vantagem sobre o parceiro e fugir do imposto, com risco de multa se o governo fiscalizar. O governo cobra de cada um um imposto proporcional ao que tem e decide quanto redistribui, quanto investe em produtividade e quanto desvia para o próprio grupo.',
   },
+  societies: {
+    coopLabel: 'Trabalhar junto',
+    defectLabel: 'Lutar',
+    coopPast: 'trabalhou',
+    defectPast: 'lutou',
+    groupLabel: 'Sociedade',
+    groupLabelPlural: 'Sociedades',
+    spotLabel: 'Parcela',
+    timeLabel: 'Ano',
+    context:
+      'Ilha com várias sociedades, cada uma com o seu sistema econômico e político. Cada parcela de terra produz comida; pessoas, terra e capital produzem comida e bens. Quem come pouco pode morrer; quem come bem tem filhos. Depois do contato as sociedades podem comerciar, receber migrantes, disputar o vale fértil do centro, fazer guerra, firmar alianças e submeter umas às outras.',
+  },
 };
 
 /** Monta regras completas a partir do cenário e do que o preset quiser mudar. */
 export function makeRules(
   scenario: ScenarioId,
-  overrides: Partial<Omit<SimulationRules, 'scenario' | 'payoffs' | 'economy' | 'territory' | 'debate' | 'politics' | 'vocab'>> & {
+  overrides: Partial<Omit<SimulationRules, 'scenario' | 'payoffs' | 'economy' | 'territory' | 'debate' | 'politics' | 'societies' | 'vocab'>> & {
     payoffs?: Partial<FoodPayoffs>;
     economy?: Partial<EconomyRules>;
     territory?: Partial<TerritoryRules>;
     debate?: Partial<DebateRules>;
     politics?: Partial<PoliticsRules>;
+    societies?: Partial<SocietyRules>;
     vocab?: Partial<ScenarioVocab>;
   } = {},
 ): SimulationRules {
-  const { payoffs, economy, territory, debate, politics, vocab, ...rest } = overrides;
+  const { payoffs, economy, territory, debate, politics, societies, vocab, ...rest } = overrides;
   return {
     foodSpots: 40,
     roundsPerEncounter: 1,
@@ -244,6 +275,7 @@ export function makeRules(
     territory: { ...DEFAULT_TERRITORY, ...territory },
     debate: { ...DEFAULT_DEBATE, ...debate },
     politics: { ...DEFAULT_POLITICS, ...politics },
+    societies: { ...DEFAULT_SOCIETIES, ...societies },
     vocab: { ...DEFAULT_VOCAB[scenario], ...vocab },
   };
 }

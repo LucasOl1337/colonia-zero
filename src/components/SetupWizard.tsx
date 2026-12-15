@@ -7,6 +7,7 @@ import {
   CircleCheck,
   Coins,
   Download,
+  Factory,
   Landmark,
   LoaderCircle,
   MessagesSquare,
@@ -68,7 +69,7 @@ export interface SetupWizardProps {
 
 type MainFamily = Exclude<AiFamily, 'outros'>;
 
-const SCENARIO_ORDER: ScenarioId[] = ['food-dilemma', 'economy-100', 'territory', 'debate', 'politics'];
+const SCENARIO_ORDER: ScenarioId[] = ['food-dilemma', 'economy-100', 'territory', 'debate', 'politics', 'societies'];
 
 const SCENARIO_ICON: Record<ScenarioId, LucideIcon> = {
   'food-dilemma': Wheat,
@@ -76,6 +77,7 @@ const SCENARIO_ICON: Record<ScenarioId, LucideIcon> = {
   territory: Swords,
   debate: MessagesSquare,
   politics: Landmark,
+  societies: Factory,
 };
 
 const SCENARIO_TONE: Record<ScenarioId, string> = {
@@ -84,6 +86,7 @@ const SCENARIO_TONE: Record<ScenarioId, string> = {
   territory: '#dc2626',
   debate: '#7c3aed',
   politics: '#2563eb',
+  societies: '#0d9488',
 };
 
 /** Dois grupos de partida para "Começar do zero". */
@@ -108,6 +111,11 @@ const STARTER_GROUPS: Record<ScenarioId, Array<[string, number]>> = {
     ['liberais', 20],
     ['social_democratas', 20],
   ],
+  societies: [
+    ['capitalistas', 30],
+    ['comunistas', 30],
+    ['anarquistas', 30],
+  ],
 };
 
 /** Grupos do catálogo que fazem sentido em cada cenário. */
@@ -117,6 +125,7 @@ const SUGGESTED: Record<ScenarioId, string[]> = {
   territory: ['imperio', 'federacao', 'mercadores', 'nomades', 'ia_diplomata', 'ia_maquiavel'],
   debate: ['pro', 'contra', 'radicais', 'indecisos'],
   politics: ['liberais', 'social_democratas', 'desenvolvimentistas', 'clientelistas', 'cla', 'povo'],
+  societies: ['capitalistas', 'comunistas', 'anarquistas', 'nordicos', 'feudais', 'cleptocratas'],
 };
 
 const STEPS = [

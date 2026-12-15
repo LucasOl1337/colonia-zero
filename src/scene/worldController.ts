@@ -466,7 +466,7 @@ export class World3DController {
   private computeWealthScales(agents: AgentState[]): Map<number, number> {
     const scales = new Map<number, number>();
     const sc = this.currentScenario;
-    if (sc !== 'economy-100' && sc !== 'politics' && sc !== 'territory') return scales;
+    if (sc !== 'economy-100' && sc !== 'politics' && sc !== 'territory' && sc !== 'societies') return scales;
     let sum = 0;
     for (const a of agents) sum += Math.max(0, a.wealth);
     const mean = agents.length > 0 ? sum / agents.length : 0;
@@ -522,7 +522,7 @@ export class World3DController {
       spot.itemRight.scale.setScalar(1);
     }
     this.island.setSpotOwners(
-      this.currentScenario === 'territory' && spotOwners
+      (this.currentScenario === 'territory' || this.currentScenario === 'societies') && spotOwners
         ? spotOwners.map((owner) => (owner ? (this.speciesMap.get(owner)?.color ?? null) : null))
         : [],
       false,
@@ -678,9 +678,12 @@ export class World3DController {
       }
     }
 
-    if (this.currentScenario === 'territory') {
+    if (this.currentScenario === 'territory' || this.currentScenario === 'societies') {
       const colors = (frame.spotOwners ?? []).map((owner) => (owner ? (this.speciesMap.get(owner)?.color ?? null) : null));
       this.island.setSpotOwners(colors, !silent);
+    }
+    if (this.currentScenario === 'societies' && frame.spotLevels) {
+      this.island.setSpotLevels(frame.spotLevels);
     }
 
     if (this.currentScenario === 'politics') {
@@ -706,7 +709,7 @@ export class World3DController {
         if (r.thoughtA || r.thoughtB) score += 8;
         if (r.mistakeA || r.mistakeB) score += 5;
         if (r.forgaveA || r.forgaveB) score += 6;
-        if (r.outcome === 'fight') score += sc === 'territory' ? 4 : 1;
+        if (r.outcome === 'fight') score += sc === 'territory' || sc === 'societies' ? 14 : 1;
         if ((r.outcome === 'a-exploits-b' || r.outcome === 'b-exploits-a') && sc !== 'food-dilemma') score += 2;
       }
       if (enc.convertedATo || enc.convertedBTo) score += sc === 'debate' ? 16 : 12;
@@ -801,7 +804,7 @@ export class World3DController {
     for (const spot of this.island.spots) {
       const enc = spotHasVisitor.get(spot.index);
       if (!enc || progress < 0.35) {
-        spot.itemLeft.scale.setScalar(1);
+        spot.itemLeft.scale.setScalar((spot.itemLeft.userData.base as number | undefined) ?? 1);
         spot.itemRight.scale.setScalar(spot.flag ? 0.85 : 1);
       } else {
         const shrink = THREE.MathUtils.clamp(1 - actionT * 0.88, 0.15, 1);
@@ -969,6 +972,7 @@ export class World3DController {
       case 'coop-coop':
         if (!mixed) return null;
         if (sc === 'territory') return { label: 'ALIANÇA', tone: 'alliance', priority: 3 };
+        if (sc === 'societies') return { label: 'COMÉRCIO', tone: 'alliance', priority: 3 };
         return { label: upper(v.coopPast), tone: 'coop', priority: 1 };
       case 'a-exploits-b':
       case 'b-exploits-a':
@@ -976,7 +980,7 @@ export class World3DController {
         if (sc === 'debate') return { label: upper(v.defectPast), tone: 'fight', priority: 3 };
         return { label: upper(v.defectPast), tone: 'plunder', priority: 3 };
       case 'fight':
-        if (sc === 'territory') return { label: 'BATALHA', tone: 'fight', priority: 4 };
+        if (sc === 'territory' || sc === 'societies') return { label: 'BATALHA', tone: 'fight', priority: 5 };
         if (sc === 'debate') return { label: 'BATE-BOCA', tone: 'fight', priority: 2 };
         return { label: 'CONFRONTO', tone: 'fight', priority: 2 };
       default:

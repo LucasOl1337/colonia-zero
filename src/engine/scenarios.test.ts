@@ -366,7 +366,8 @@ describe('presets de histórias (domínio, debate, política e IA)', () => {
   });
 
   it('presets com IA ao vivo usam grupos pequenos (no máximo 6 agentes por modelo)', () => {
-    for (const p of PRESETS) {
+    // Em "Sociedades" a IA governa a sociedade inteira com uma chamada por mandato
+    for (const p of PRESETS.filter((x) => x.rules.scenario !== 'societies')) {
       for (const s of p.species) {
         if (s.behavior === 'ai-agent' && s.enabled) expect(s.initialCount, `${p.id}/${s.id}`).toBeLessThanOrEqual(6);
       }

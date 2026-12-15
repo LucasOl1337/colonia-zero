@@ -35,6 +35,7 @@ import { CloseupBoard } from './components/CloseupBoard';
 import { HistoryPanel } from './components/HistoryPanel';
 import { PopulationChart } from './components/PopulationChart';
 import { RulesTab } from './components/RulesTab';
+import { SocietyPanel } from './components/SocietyPanel';
 import { SetupWizard } from './components/SetupWizard';
 import { SpeciesTab } from './components/SpeciesTab';
 import { VideoStudio } from './components/VideoStudio';
@@ -142,6 +143,13 @@ const EVENT_ICON: Record<WorldEvent['kind'], string> = {
   domination: '🏴',
   consensus: '🤝',
   policy: '📜',
+  contact: '🧭',
+  war: '⚔️',
+  peace: '🕊️',
+  alliance: '🤝',
+  revolt: '✊',
+  famine: '🥀',
+  crisis: '📉',
 };
 
 /** Tela de celular (em pé ou deitado) ou janela bem pequena. */
@@ -430,7 +438,7 @@ export function App() {
       world.setQuality(settingsRef.current.quality);
 
       world.configureWorld(rulesRef.current.foodSpots, rulesRef.current.scenario, speciesRef.current, rulesRef.current.vocab);
-      world.syncInitialAgents(engineRef.current.agents, speciesRef.current);
+      world.syncInitialAgents(engineRef.current.agents, speciesRef.current, engineRef.current.spotOwners);
       setHistory([...engineRef.current.history]);
       setGeneration(engineRef.current.generation);
 
@@ -656,7 +664,7 @@ export function App() {
       usedSeedRef.current = seed;
       engineRef.current = new SimulationEngine({ ...nextRules, seed }, nextSpecies);
       worldRef.current?.configureWorld(nextRules.foodSpots, nextRules.scenario, nextSpecies, nextRules.vocab);
-      worldRef.current?.syncInitialAgents(engineRef.current.agents, nextSpecies);
+      worldRef.current?.syncInitialAgents(engineRef.current.agents, nextSpecies, engineRef.current.spotOwners);
       // Com legenda de roteiro no estúdio, a geração 0 também dura o seu tempo (o gancho do roteiro aparece)
       phaseRef.current = videoOpenRef.current && narrationRef.current ? 0 : 1;
       setGeneration(0);
@@ -774,7 +782,7 @@ export function App() {
     const added = engineRef.current.injectAgents(speciesId, count);
     if (added.length === 0) return;
     setSpecies((prev) => prev.map((s) => (s.id === speciesId ? { ...s, enabled: true } : s)));
-    worldRef.current?.syncInitialAgents(engineRef.current.agents, engineRef.current.speciesList);
+    worldRef.current?.syncInitialAgents(engineRef.current.agents, engineRef.current.speciesList, engineRef.current.spotOwners);
     setHistory([...engineRef.current.history]);
   };
 
@@ -1377,13 +1385,23 @@ export function App() {
 
         {!cleanMode && (
           <div className="hud-top-right">
-            <PopulationChart
-              history={history}
-              species={species}
-              scenario={rules.scenario}
-              collapsed={chartCollapsed}
-              onToggleCollapse={() => setChartCollapsed((c) => !c)}
-            />
+            {rules.scenario === 'societies' ? (
+              <SocietyPanel
+                history={history}
+                species={species}
+                contactYear={rules.societies.contactYear}
+                collapsed={chartCollapsed}
+                onToggleCollapse={() => setChartCollapsed((c) => !c)}
+              />
+            ) : (
+              <PopulationChart
+                history={history}
+                species={species}
+                scenario={rules.scenario}
+                collapsed={chartCollapsed}
+                onToggleCollapse={() => setChartCollapsed((c) => !c)}
+              />
+            )}
             {(govLine || events.length > 0) && !chartCollapsed && (
               <div className="hud-card timeline-card">
                 {govLine && <div className="gov-line">🏛️ {govLine}</div>}
@@ -1446,6 +1464,15 @@ export function App() {
                 <span>Saldo: ${selectedAgent.wealth.toFixed(0)}</span>
               )}
               {rules.scenario === 'debate' && <span>Convicção: {Math.round(selectedAgent.conviction * 100)}%</span>}
+              {rules.scenario === 'societies' && (
+                <>
+                  <span>Capital: {selectedAgent.wealth.toFixed(1)}</span>
+                  <span>Renda: {(selectedAgent.income ?? 0).toFixed(2)}</span>
+                  <span>Comeu: {Math.round((selectedAgent.fed ?? 0) * 100)}%</span>
+                  <span>Habilidade: {(selectedAgent.skill ?? 1).toFixed(2)}</span>
+                  {selectedAgent.soldier && <span>🛡️ Soldado</span>}
+                </>
+              )}
               {selectedAgent.convertedFrom && (
                 <span>Veio de: {species.find((s) => s.id === selectedAgent.convertedFrom)?.name ?? selectedAgent.convertedFrom}</span>
               )}

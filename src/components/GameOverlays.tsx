@@ -235,6 +235,13 @@ const KIND_LABEL: Record<WorldEventKind, string> = {
   domination: 'Domínio',
   consensus: 'Consenso',
   policy: 'Governo',
+  contact: 'Contato',
+  war: 'Guerra',
+  peace: 'Paz',
+  alliance: 'Aliança',
+  revolt: 'Revolta',
+  famine: 'Fome',
+  crisis: 'Crise',
 };
 
 export const EVENT_ICON: Record<WorldEventKind, string> = {
@@ -243,6 +250,13 @@ export const EVENT_ICON: Record<WorldEventKind, string> = {
   domination: '🏴',
   consensus: '🤝',
   policy: '📜',
+  contact: '🧭',
+  war: '⚔️',
+  peace: '🕊️',
+  alliance: '🤝',
+  revolt: '✊',
+  famine: '🥀',
+  crisis: '📉',
 };
 
 interface EventLogProps {

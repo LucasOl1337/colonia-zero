@@ -19,14 +19,16 @@ Ao abrir, o **menu de configuração** (tecla `M` reabre) deixa escolher um cen�
 | **Domínio** (`territory`) | Facções disputam pontos do mapa: aliança, saque ou batalha; perdedores morrem ou são assimilados; domínio ao controlar a maior parte do mapa | territórios |
 | **Debate** (`debate`) | Bancadas argumentam (dados × ataque); convicção, câmaras de eco, conversões e consenso | adeptos |
 | **Política** (`politics`) | Economia + governo: democracia, oligarquia, sorteio, tecnocracia, autocracia (com golpes) ou anarquia; partidos com plataforma (imposto, redistribuição, favoritismo, fiscalização) | riqueza, Gini, aprovação |
+| **Sociedades** (`societies`) | Economia física com sistemas econômicos: cada sociedade tem terra, comida, bens, capital, tecnologia e gente que nasce, come e morre, organizada por um sistema parametrizável (mercado, plano central ou comuna; propriedade, imposto, piso, pesquisa, fiscalização, repressão, exército...). Fase 1 isoladas; fase 2 contato com comércio, migração, guerra, alianças, submissão e tributo. Governo por regras ou por IA | produção por pessoa, Gini, fome, tecnologia, território, poder militar, descontentamento |
 
-**37 cenários prontos**, por categoria (cada um com descrição, duração e semente editáveis):
+**43 cenários prontos**, por categoria (cada um com descrição, duração e semente editáveis):
 
 - **Cooperação:** Mundos 1–4 (invasão briguenta, memória e olho por olho, erro e perdão, 1.000 gerações), Pavlov vs. Hawk-Dove, Torneio do Dilema (7 estratégias, estilo Axelrod), Falcão e Pomba, Epidemia · Confiança na Quarentena, Tragédia dos Comuns.
 - **Economia:** R$ 100 · troca de riqueza, Renda Básica nas Urnas, Imposto e Redistribuição, Bens Públicos com Punição.
 - **Domínio:** Impérios e Federações, A Horda Invasora, Guerra Fria, Davi contra Golias, Migração · Fronteiras e Acolhida.
 - **Debate:** Regular a IA?, Câmara Polarizada, Fake News vs. Checagem, Câmara de Eco.
 - **Política:** Democracia dos Partidos, O Trono e o Golpe, Revolução sem Fim, Oligarquia dos Ricos, Tecnocracia vs. Populismo, Sorteio de Atenas, Tribos e Impostos.
+- **Sistemas econômicos:** Três Sistemas Isolados, Três Sistemas Disputando um Vale, Quatro Sistemas · com Social-democracia, Contato sem Guerra, O Reino Feudal contra as Comunas, IA Governa cada Sistema. Pesquisa, mecanismos, fontes e simplificações em [`docs/pesquisa-sistemas-economicos.md`](docs/pesquisa-sistemas-economicos.md). Os resultados valem só para as premissas do modelo.
 - **IA ao vivo:** Guerra das IAs, Tribuna das IAs, Eleição das IAs, Arena, Duelo de Modelos, IAs com Personas (celular na escola), IAs no Trono, Arena de IA Política (GPT vs Claude vs Gemini).
 
 Qualquer grupo pode ser **agente de IA**: o modelo recebe a situação escrita pelo motor (com o vocabulário do cenário) e escolhe a jogada, o voto ou a plataforma de governo, com uma fala curta que aparece na arena.
@@ -92,7 +94,7 @@ pnpm build
 
 ## Arquitetura
 
-- `src/engine/` — motor determinístico (`simulator.ts`), cenários e vocabulário (`scenarios.ts`), presets (`presets.ts`), métricas por cenário (`metrics.ts`), catálogo de modelos (`aiModels.ts`), cliente de IA (`aiClient.ts`), configurações salvas (`configStore.ts`) e histórico (`runHistory.ts`).
+- `src/engine/` — motor determinístico (`simulator.ts`), sociedades e sistemas econômicos (`societies.ts`, relatório de lote em `societyReport.ts`), cenários e vocabulário (`scenarios.ts`), presets (`presets.ts`), métricas por cenário (`metrics.ts`), catálogo de modelos (`aiModels.ts`), cliente de IA (`aiClient.ts`), configurações salvas (`configStore.ts`) e histórico (`runHistory.ts`).
 - `src/scene/` — ilha, criaturas, bandeiras de território, púlpitos, coroa do líder e câmeras.
 - `src/components/` — menu inicial (`SetupWizard`), abas do laboratório, gráfico, placar, histórico (`HistoryPanel`) e estúdio de vídeo (`VideoStudio`).
 - `src/video/` — gravador com composição de overlay (`recorder.ts`) e plugin que salva os vídeos (`videoServer.ts`).

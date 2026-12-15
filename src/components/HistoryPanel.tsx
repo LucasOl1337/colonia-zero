@@ -86,6 +86,7 @@ const SCENARIO_COLORS: Record<ScenarioId, string> = {
   territory: '#dc2626',
   debate: '#7c3aed',
   politics: '#2563eb',
+  societies: '#0d9488',
 };
 
 const SCENARIO_SHORT: Record<ScenarioId, string> = {
@@ -94,6 +95,7 @@ const SCENARIO_SHORT: Record<ScenarioId, string> = {
   territory: 'Domínio',
   debate: 'Debate',
   politics: 'Política',
+  societies: 'Sociedades',
 };
 
 const MILESTONE_ICON: Record<MilestoneKind, React.ComponentType<{ size?: number }>> = {
@@ -102,6 +104,13 @@ const MILESTONE_ICON: Record<MilestoneKind, React.ComponentType<{ size?: number 
   domination: Crown,
   consensus: Handshake,
   policy: ScrollText,
+  contact: Flag,
+  war: Zap,
+  peace: Handshake,
+  alliance: Handshake,
+  revolt: Zap,
+  famine: Skull,
+  crisis: TrendingUp,
   extinction: Skull,
   lead: TrendingUp,
   start: Flag,
@@ -114,6 +123,13 @@ const MILESTONE_LABEL: Record<MilestoneKind, string> = {
   domination: 'Domínio',
   consensus: 'Consenso',
   policy: 'Plataforma',
+  contact: 'Contato',
+  war: 'Guerra',
+  peace: 'Paz',
+  alliance: 'Aliança',
+  revolt: 'Revolta',
+  famine: 'Fome',
+  crisis: 'Crise',
   extinction: 'Extinção',
   lead: 'Virada',
   start: 'Início',
