@@ -17,7 +17,7 @@ Ao abrir, o **menu de configuração** (tecla `M` reabre) deixa escolher um cen�
 | **Cooperação** (`food-dilemma`) | Dilema do prisioneiro repetido com comida: bonzinho, briguento, olho por olho, generoso, pavlov, rancoroso, erro e perdão, mutação | população |
 | **Economia** (`economy-100`) | Todos começam com $100 e trocam; Gini e concentração do topo | riqueza |
 | **Domínio** (`territory`) | Facções disputam pontos do mapa: aliança, saque ou batalha; perdedores morrem ou são assimilados; domínio ao controlar a maior parte do mapa | territórios |
-| **Debate** (`debate`) | Bancadas argumentam (dados × ataque); convicção, câmaras de eco, conversões e consenso | adeptos |
+| **Debate** (`/debate`) | Uma mesa com 2–4 IAs. Abertura, réplica com histórico e síntese, sem posições fixas. | falas, posição, confiança declarada |
 | **Política** (`politics`) | Economia + governo: democracia, oligarquia, sorteio, tecnocracia, autocracia (com golpes) ou anarquia; partidos com plataforma (imposto, redistribuição, favoritismo, fiscalização) | riqueza, Gini, aprovação |
 | **Sociedades** (`societies`) | Economia física com sistemas econômicos: cada sociedade tem terra, comida, bens, capital, tecnologia e gente que nasce, come e morre, organizada por um sistema parametrizável (mercado, plano central ou comuna; propriedade, imposto, piso, pesquisa, fiscalização, repressão, exército...). Fase 1 isoladas; fase 2 contato com comércio, migração, guerra, alianças, submissão e tributo. Governo por regras ou por IA | produção por pessoa, Gini, fome, tecnologia, território, poder militar, descontentamento |
 
@@ -32,6 +32,8 @@ Ao abrir, o **menu de configuração** (tecla `M` reabre) deixa escolher um cen�
 - **IA ao vivo:** Guerra das IAs, Tribuna das IAs, Eleição das IAs, Arena, Duelo de Modelos, IAs com Personas (celular na escola), IAs no Trono, Arena de IA Política (GPT vs Claude vs Gemini).
 
 Qualquer grupo pode ser **agente de IA**: o modelo recebe a situação escrita pelo motor (com o vocabulário do cenário) e escolhe a jogada, o voto ou a plataforma de governo, com uma fala curta que aparece na arena.
+
+A mesa de Debate usa apenas modelos permitidos do 9Router, sem substituição por regra local. No site, desbloqueie a IA com o código do cofre (ver [deploy](deploy/README.md)). O histórico fica disponível na mesa durante a sessão; o tema fica no aparelho. Cenários personalizados antigos e lotes conservam o motor de bancadas. As rotas e padrões a seguir são da Arena dos outros modos.
 
 ## Modelos de IA
 

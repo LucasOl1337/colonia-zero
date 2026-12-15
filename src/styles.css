@@ -1044,6 +1044,16 @@ body,
   accent-color: var(--accent);
 }
 
+.cz-track { position: relative; display: flex; align-items: center; min-width: 0; }
+.cz-track input[type='range'] { margin: 0; }
+.cz-touch-track { display: none; }
+@media (any-pointer: coarse) {
+  .cz-track { min-height: 38px; touch-action: pan-y; }
+  .cz-touch-track { display: block; position: absolute; inset: 0; touch-action: pan-y; }
+  .cz-body, .sidebar-body, .cz-modal-body { overscroll-behavior: contain; scroll-padding-block: 16px; }
+  .cz-panel input:not([type='checkbox']), .cz-panel select, .cz-panel textarea { font-size: 16px; min-width: 0; }
+}
+
 /* Batch Lab 200x */
 .batch-results {
   background: #ffffff;
@@ -1824,6 +1834,25 @@ label {
   .hud-dock .dock-play-btn span { display: none; }
   .hud-dock .dock-play-btn { justify-content: center; min-width: 56px; }
   .species-actions { gap: 3px; }
+}
+
+@media (max-width: 760px) {
+  .cz-overlay:has(.cz-panel) { display: flex; top: var(--view-top, 0); height: var(--view-height, 100dvh); bottom: auto; }
+  .cz-panel .cz-footer { padding-inline: 8px; gap: 4px; padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
+  .cz-panel .cz-footer button { padding-inline: 9px; gap: 4px; font-size: 13px; }
+  .cz-panel .cz-body { padding: 10px; }
+  .cz-panel .cz-stepper { padding-inline: 8px; }
+  .cz-panel .cz-section { padding: 10px; }
+  .cz-panel .cz-side { grid-template-columns: minmax(0, 1fr); }
+  .cz-panel .cz-header { padding-inline: 12px; }
+  .cz-panel .cz-title > div { min-width: 0; }
+  .cz-panel .cz-title p { white-space: normal; }
+  .cz-panel .cz-section-head { flex-wrap: wrap; }
+  .cz-panel .cz-foot-nav { flex-wrap: wrap; }
+}
+@media (max-width: 375px) {
+  .cz-panel .cz-footer button svg { display: none; }
+  .cz-panel .cz-footer button { padding-inline: 7px; }
 }
 
 /* ---------------------------- Sociedades ---------------------------- */

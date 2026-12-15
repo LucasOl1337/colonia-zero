@@ -10,10 +10,9 @@ Site estático (o `dist/` do `pnpm build`) servido pelo nginx da Hostinger (`ssh
   Log: `ssh sennin-kvm journalctl -u colonia-publicar -n 30`.
 - **Qual versão está no ar**: `curl -s https://colonia.symbiose.si/versao.txt`.
 - **Voltar uma versão**: `mv /var/www/colonia-zero/current /tmp/x && mv /var/www/colonia-zero/anterior /var/www/colonia-zero/current`.
-- **Arena de IA**: não há proxy no site público. O nginx responde `/api/ai/status` com
-  "só na versão local" e recusa o resto de `/api/` com 403, então nenhuma chave do 9Router
-  sai do PC e ninguém gasta cota. Espécies IA no browser usam a heurística local.
-  IAs reais: rodar local com `pnpm dev` e as variáveis do 9Router.
+- **Arena de IA**: `/api/ai/` continua bloqueada no site (exceto o aviso em `status`).
+- **Debate**: `/debate` abre a mesa direto; só `/api/debate/` vai ao serviço dedicado em loopback. O item `Colônia Zero · produção · Debate` no cofre pessoal (Infra/IA e APIs) libera a IA por 12 h. Até 48 chamadas/sessão, 96/dia UTC no serviço, 18/min e 2 simultâneas. Erros de geração também consomem cota. A reinicialização do serviço encerra as mesas e sessões, não a cota diária.
+- **Backend separado do site**: após revisão rode `pnpm exec vite build --config vite.debate.config.ts`. Instale `dist-debate/debateHost.mjs` em `/usr/local/lib/colonia-debate/debateHost.mjs` (guarde o anterior), `colonia-debate.service` em `/etc/systemd/system/` e o vhost em `/etc/nginx/sites-available/colonia-zero`. O arquivo `/etc/colonia-debate.env` (root, 0600, nunca no repo) recebe só `NINEROUTER_HOSTINGER_BASE_URL`, `NINEROUTER_HOSTINGER_API_KEY` e `DEBATE_DIGEST` (SHA-256 hexadecimal do código aleatório de alta entropia). `systemctl daemon-reload && systemctl enable --now colonia-debate`; nas atualizações reinicie só essa unidade. `nginx -t && systemctl reload nginx`. Para desligar a IA basta parar a unidade. Nenhuma ponte ao PC.
 - DNS: `A colonia → 2.25.195.242` na zona `symbiose.si` da Cloudflare, só DNS.
   TLS: certbot `dns-cloudflare`, renova sozinho.
 

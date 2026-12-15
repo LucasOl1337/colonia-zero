@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Plugin } from 'vite';
+import { debateApi } from './debate';
 import {
   AI_FAMILY_DEFAULT_MODEL,
   channelOfModel,
@@ -551,6 +552,7 @@ type Middlewares = {
 };
 
 function attachMiddleware(middlewares: Middlewares) {
+  middlewares.use(debateApi());
   middlewares.use(async (req, res, next) => {
     const url = req.url || '';
     if (!url.startsWith('/api/ai/')) {

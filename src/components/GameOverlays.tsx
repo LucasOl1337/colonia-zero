@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { TouchRange } from './TouchRange';
 import { Download, Keyboard, ScrollText, Settings, X } from 'lucide-react';
 import type { AiModelInfo } from '../engine/aiModels';
 import { FAST_AI_MODEL, FAST_AI_MODEL_FALLBACKS, type AiTestResult } from '../engine/aiModels';
@@ -44,7 +45,7 @@ function Modal({
   wide?: boolean;
 }) {
   return (
-    <div className="cz-overlay" role="dialog" aria-modal="true" aria-label={title} onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="cz-overlay" role="dialog" aria-modal="true" aria-label={title} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className={`cz-modal ${wide ? 'is-wide' : ''}`}>
         <div className="cz-modal-head">
           <span className="cz-modal-title">
@@ -118,14 +119,13 @@ export const SettingsModal: React.FC<SettingsProps> = ({ settings, models, onCha
           </label>
           <label className="cz-set-row">
             <span>Volume</span>
-            <input
-              type="range"
+            <TouchRange
               min={0}
               max={1}
               step={0.05}
               value={settings.volume}
               disabled={!settings.sound}
-              onChange={(e) => set('volume', Number(e.target.value))}
+              onValue={(value) => set('volume', value)}
             />
           </label>
           <label className="cz-set-row">

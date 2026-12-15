@@ -56,6 +56,7 @@ import {
 import type { PresetConfig, ScenarioId, SimulationRules, SpeciesConfig } from '../engine/types';
 import { pluralTime } from '../engine/runHistory';
 import { RulesTab } from './RulesTab';
+import { DebateRoom } from './DebateRoom';
 import { SpeciesTab, behaviorLabels, modelsOrFallback, pickFamilyModel } from './SpeciesTab';
 import './setup.css';
 
@@ -103,10 +104,7 @@ const STARTER_GROUPS: Record<ScenarioId, Array<[string, number]>> = {
     ['imperio', 18],
     ['federacao', 18],
   ],
-  debate: [
-    ['pro', 18],
-    ['contra', 18],
-  ],
+  debate: [], // A mesa de IA tem configuração própria.
   politics: [
     ['liberais', 20],
     ['social_democratas', 20],
@@ -213,6 +211,7 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
   const { initial, aiStatus, onRefreshAi, onStart, onCancel } = props;
   const [draft, setDraft] = useState<SimConfig>(() => cloneConfig(initial));
   const [step, setStep] = useState(0);
+  const [mesa, setMesa] = useState<{topic?:string} | null>(null);
   const [customs, setCustoms] = useState<PresetConfig[]>(() => listCustomScenarios());
   const [toast, setToast] = useState<{ tone: 'ok' | 'err'; text: string } | null>(null);
   const [tests, setTests] = useState<Partial<Record<AiFamily, { loading: boolean; result?: AiTestResult }>>>({});
@@ -248,23 +247,25 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
   }, [aiStatus]);
 
   useEffect(() => {
-    if (!onCancel) return;
+    if (!onCancel || mesa) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onCancel();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onCancel]);
+  }, [onCancel, mesa]);
 
   const setRules = (rules: SimulationRules) => setDraft((d) => ({ ...d, rules }));
   const setSpecies = (species: SpeciesConfig[]) => setDraft((d) => ({ ...d, species }));
   const setAi = (patch: Partial<AiPrefs>) => setDraft((d) => ({ ...d, ai: { ...d.ai, ...patch } }));
 
   const loadPreset = (p: PresetConfig) => {
+    if (p.rules.scenario === 'debate' && !p.custom) return setMesa({topic:p.rules.debate.topic});
     setDraft((d) => configFromPreset(p, d.ai));
   };
 
   const startFromScratch = (s: ScenarioId) => {
+    if (s === 'debate') return setMesa({});
     setDraft((d) => ({
       presetId: `zero-${s}`,
       name: `Novo · ${SCENARIO_INFO[s].label}`,
@@ -351,6 +352,15 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
     const groups = p.species.filter((s) => s.enabled && s.initialCount > 0);
     const agents = groups.reduce((n, s) => n + s.initialCount, 0);
     const hasAi = groups.some((s) => s.behavior === 'ai-agent');
+    if (p.rules.scenario === 'debate' && !p.custom) return (
+      <div className="cz-card" key={p.id}>
+        <button type="button" className="cz-card-hit" onClick={() => loadPreset(p)}>
+          <span className="cz-badge cz-badge-ai"><MessagesSquare size={14} /> Mesa de IA</span>
+          <div className="cz-card-name">{p.rules.debate.topic}</div>
+          <div className="cz-card-tag">2 a 4 participantes · tema editável</div>
+        </button>
+      </div>
+    );
     const selected = draft.presetId === p.id;
     return (
       <div key={p.id} className={`cz-card ${selected ? 'is-selected' : ''}`}>
@@ -561,7 +571,7 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
                 type="button"
                 className={scenario === s ? 'is-on' : ''}
                 style={{ ['--tone' as string]: SCENARIO_TONE[s] }}
-                onClick={() => scenario !== s && setRules(switchScenario(draft.rules, s))}
+                onClick={() => s === 'debate' ? setMesa({}) : scenario !== s && setRules(switchScenario(draft.rules, s))}
               >
                 <Icon size={14} /> {SCENARIO_INFO[s].label}
               </button>
@@ -892,6 +902,7 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
     </div>
   );
 
+  if (mesa) return <DebateRoom initialTopic={mesa.topic} onExit={() => setMesa(null)} />;
   const stepViews = [stepScenario, stepPopulation, stepRules, stepAi, stepSummary];
   const HeaderIcon = SCENARIO_ICON[scenario];
 

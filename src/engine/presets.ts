@@ -352,7 +352,7 @@ export const PRESET_CATEGORIES: Array<{ id: PresetCategory; label: string; blurb
   { id: 'cooperacao', label: 'Cooperação e evolução', blurb: 'Os mundos clássicos: quem divide, quem toma e quem sobrevive.' },
   { id: 'economia', label: 'Economia', blurb: 'Trocas, riqueza e desigualdade surgindo do zero.' },
   { id: 'dominio', label: 'Domínio', blurb: 'Facções disputam território até uma controlar a ilha.' },
-  { id: 'debate', label: 'Debate e argumentação', blurb: 'Bancadas tentam convencer umas às outras sobre um tema.' },
+  { id: 'debate', label: 'Debate e argumentação', blurb: 'Escolha um tema e configure os participantes da mesa.' },
   { id: 'politica', label: 'Política e líderes', blurb: 'Regimes, eleições, golpes e plataformas de governo.' },
   { id: 'sistemas', label: 'Sistemas econômicos', blurb: 'Capitalismo, comunismo, anarquismo e outros: produção, fome, tecnologia e guerra pelo vale.' },
   { id: 'ia', label: 'Modelos de IA', blurb: 'Codex, Claude, Gemini e Grok decidindo ao vivo.' },

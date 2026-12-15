@@ -15,6 +15,7 @@ import type {
   TerritoryRules,
 } from '../engine/types';
 import './setup.css';
+import { TouchRange } from './TouchRange';
 
 export const pct = (v: number) => `${Math.round(v * 100)}%`;
 
@@ -51,14 +52,7 @@ export const SliderField: React.FC<SliderFieldProps> = ({
       </span>
       <strong>{format ? format(value) : value}</strong>
     </div>
-    <input
-      type="range"
-      min={min}
-      max={max}
-      step={step}
-      value={value}
-      onChange={(e) => onChange(Number(e.target.value))}
-    />
+    <TouchRange min={min} max={max} step={step} value={value} onValue={onChange} />
     {hint && <small className="cz-hint">{hint}</small>}
   </label>
 );
@@ -129,6 +123,7 @@ export const RulesTab: React.FC<RulesTabProps> = ({ rules, onChangeRules, mode =
       {/* ------------------------------ Geral ------------------------------ */}
       <div className="rules-group">
         <div className="group-title">Ambiente</div>
+        <small className="cz-hint">{isSocieties ? 'Defina o tamanho da ilha e quantas pessoas cabem nela.' : 'Escolha quantas duplas podem se encontrar por ciclo e quanto tempo dura cada encontro.'} No celular, arraste para os lados para ajustar.</small>
         <SliderField
           label={`${v.spotLabel}s (pontos de encontro)`}
           value={rules.foodSpots}

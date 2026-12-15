@@ -1,0 +1,23 @@
+[Unit]
+Description=Colônia Zero - mesa de debate
+After=network.target
+
+[Service]
+DynamicUser=yes
+StateDirectory=colonia-debate
+EnvironmentFile=/etc/colonia-debate.env
+ExecStart=/usr/local/bin/node /usr/local/lib/colonia-debate/debateHost.mjs
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=256M
+TasksMax=32
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

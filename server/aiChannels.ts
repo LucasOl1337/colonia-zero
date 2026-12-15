@@ -33,6 +33,7 @@ export interface AskOptions {
    * limite de tokens inteiro em respostas longas e o texto volta vazio.
    */
   noThinking?: boolean;
+  signal?: AbortSignal;
 }
 
 function reasoningParams(model: string, opts: AskOptions): Record<string, unknown> {
@@ -136,7 +137,7 @@ export async function fetchRouterModels(router: RouterConfig): Promise<string[]>
   }
 }
 
-async function askRouter(router: RouterConfig, model: string, opts: AskOptions): Promise<string> {
+export async function askRouter(router: RouterConfig, model: string, opts: AskOptions): Promise<string> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), opts.timeoutMs ?? 40_000);
   try {
@@ -157,7 +158,7 @@ async function askRouter(router: RouterConfig, model: string, opts: AskOptions):
           { role: 'user', content: opts.user },
         ],
       }),
-      signal: controller.signal,
+      signal: opts.signal ? AbortSignal.any([controller.signal, opts.signal]) : controller.signal,
     });
     const rawBody = await resp.text();
     if (!resp.ok) {
@@ -452,8 +453,9 @@ function hasBinary(name: string): boolean {
 // Fachada
 // -----------------------------------------------------------------------------
 
-export const agyChannel = new AgyChannel();
-export const grokChannel = new GrokChannel();
+// O bundle da mesa web usa somente HTTP: descarte os canais locais não importados.
+export const agyChannel = /* @__PURE__ */ new AgyChannel();
+export const grokChannel = /* @__PURE__ */ new GrokChannel();
 
 export function shutdownChannels(): void {
   agyChannel.shutdown();

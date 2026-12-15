@@ -1455,7 +1455,7 @@ export function HistoryPanel({ open, onClose, currentRunId, refreshKey = 0, onRe
   if (!open) return null;
 
   return (
-    <div className="hist-overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="hist-overlay" onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div className="hist-panel" role="dialog" aria-modal="true" aria-label="Histórico de runs">
         <aside className="hist-side">
           <div className="hist-side-head">

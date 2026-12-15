@@ -160,7 +160,7 @@ export const SCENARIO_INFO: Record<ScenarioId, { label: string; summary: string 
   },
   debate: {
     label: 'Debate e argumentação',
-    summary: 'Bancadas discutem um tema; quem perde a convicção muda de lado.',
+    summary: 'IAs na mesma mesa: abertura, réplica e síntese, sem times fixos.',
   },
   politics: {
     label: 'Política e escolha de líder',
