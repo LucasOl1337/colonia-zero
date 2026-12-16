@@ -8,6 +8,12 @@ Canal no YouTube: [youtube.com/@ColoniaZero](https://www.youtube.com/@ColoniaZer
 
 ---
 
+## Duelo de ideias
+
+Cem moradores simulados. Dois escolhem independentemente com IA; os demais usam experiência e necessidade simuladas, não são jurados. Corpo imutável por família (Claude laranja, GPT branco, Gemini verde, Grok preto), camisa por ideia. As mesmas escolhas iniciais encerram a sessão sem duelo. Com teses opostas, cada um vê os efeitos calculados das duas propostas e o histórico. Só a renúncia explícita com adoção da outra regra e citação literal do argumento anterior encerra com vitória. Seis pares de falas sem conversão: empate, sem distribuição nem bônus. A simulação não prevê morte ou consequências clínicas.
+
+Ao converter, distribuem-se 50 unidades entre os 100 originais (empates de prioridade resolvidos pela semente), depois nascem `Math.round(0.20 * população anterior da família vencedora)` indivíduos, incluindo na base versões da mesma família, arredondando meio para cima. Herdam modelo e tese do vencedor. Herança de memória e comportamento opcional; sem ela começam com memória nova e traço neutro. A mutação sorteada altera somente o traço.
+
 ## Cenários
 
 Ao abrir, o **menu de configuração** (tecla `M` reabre) deixa escolher um cenário pronto ou começar do zero, editar cada grupo da população, as regras e os modelos de IA, e salvar como "meu cenário" (ou exportar/importar JSON).
@@ -17,7 +23,7 @@ Ao abrir, o **menu de configuração** (tecla `M` reabre) deixa escolher um cen�
 | **Cooperação** (`food-dilemma`) | Dilema do prisioneiro repetido com comida: bonzinho, briguento, olho por olho, generoso, pavlov, rancoroso, erro e perdão, mutação | população |
 | **Economia** (`economy-100`) | Todos começam com $100 e trocam; Gini e concentração do topo | riqueza |
 | **Domínio** (`territory`) | Facções disputam pontos do mapa: aliança, saque ou batalha; perdedores morrem ou são assimilados; domínio ao controlar a maior parte do mapa | territórios |
-| **Debate** (`/debate`) | Simples ou população evolutiva. 2–4 modelos iniciais, sem personagens ou lados fixos. Abertura independente, réplica e síntese. | falas, posição, confiança declarada, votos e linhagem |
+| **Debate** (`/debate`) | Duelo 1 × 1 por padrão. As mesas clássicas são opcionais e não participam do duelo. | tese, distribuição e população |
 | **Política** (`politics`) | Economia + governo: democracia, oligarquia, sorteio, tecnocracia, autocracia (com golpes) ou anarquia; partidos com plataforma (imposto, redistribuição, favoritismo, fiscalização) | riqueza, Gini, aprovação |
 | **Sociedades** (`societies`) | Economia física com sistemas econômicos: cada sociedade tem terra, comida, bens, capital, tecnologia e gente que nasce, come e morre, organizada por um sistema parametrizável (mercado, plano central ou comuna; propriedade, imposto, piso, pesquisa, fiscalização, repressão, exército...). Fase 1 isoladas; fase 2 contato com comércio, migração, guerra, alianças, submissão e tributo. Governo por regras ou por IA | produção por pessoa, Gini, fome, tecnologia, território, poder militar, descontentamento |
 
