@@ -61,6 +61,15 @@ describe('população evolutiva', () => {
     expect(restorePrefs('incompatível').traits).toBe(false);
     expect(restorePrefs(JSON.stringify(preferences(t)))).toEqual(preferences(t));
   });
+  it('pede fala acessível e exemplo desde a abertura, sem atribuir lados', () => {
+    const g = newGame(t);
+    for (let i = 0; i < 6; i++) {
+      const { system } = prompt(g);
+      for (const rule of ['PT-BR do dia a dia', 'uma ideia por vez', 'exemplo concreto', 'sem representar personagens ou assumir lados'])
+        expect(system).toContain(rule);
+      record(g, base);
+    }
+  });
   it('só pontua debates completos e não usa marca, ordem ou confiança para desempatar', () => {
     const g = newGame(t);
     record(g, { ...base, confianca: 100 });
