@@ -17,11 +17,13 @@ import {
 } from '../src/engine/debate';
 import { askRouter, fetchRouterModels, pickRouter, type AskOptions, type RouterConfig } from './aiChannels';
 import { newGame, nextRound, record } from './population';
+import {createDuel, ongoing, play, type Duel} from '../src/engine/duel';
+import {duelPrompt} from './duel';
 
 const DAY_LIMIT = 96;
 const SESSION_LIMIT = 48;
 const TIMEOUT = 35000;
-type Room = { game: Game; pending?: AbortController };
+type Room = ({ game: Game } | { duel: Duel }) & { pending?: AbortController };
 type Access = { expires: number; used: number; rooms: Map<string, Room> };
 type Policy = { origin: string; digest: string; quotaFile: string };
 const id = () => randomBytes(24).toString('hex');
@@ -191,6 +193,13 @@ export function debateApi(
         return send(200, { ok: true });
       }
       const body = await json(req);
+      if(action==='duel'){
+        const {seed,scenario,models:pair,inherit,mutation}=body;
+        const duel=createDuel({seed,scenario,models:pair,inherit,mutation});
+        if(!duel.config.models.every(x=>models.includes(x)))return fail(400,'Dupla indisponível');
+        if(session.rooms.size>=5){const key=session.rooms.keys().next().value!;session.rooms.get(key)?.pending?.abort();session.rooms.delete(key)}
+        const roomId=id();session.rooms.set(roomId,{duel});return send(200,{roomId,game:duel});
+      }
       if (action === 'start') {
         if (!validTable(body) || !body.speakers.every((s: { model: string }) => models.includes(s.model)))
           return fail(400, 'Confira o tema e os modelos disponíveis. Se a página é antiga, atualize.');
@@ -211,9 +220,9 @@ export function debateApi(
         session.rooms.delete(body.roomId);
         return send(200, { ok: true });
       }
-      const { game } = room;
+      const game='duel' in room?room.duel:room.game;
       if (action === 'state') return send(200, game);
-      if (action === 'next') {
+      if (action === 'next' && !('format' in game)) {
         if (game.round > 1 && body.round === game.round - 1) return send(200, game);
         if (body.round !== game.round || room.pending || !canContinue(game))
           return fail(400, 'O debate não terminou ou a partida atingiu o limite.');
@@ -226,8 +235,8 @@ export function debateApi(
       if (action !== 'turn' || !Number.isInteger(index) || index < 0 || index > game.history.length)
         return fail(400, 'Turno inválido.');
       if (index < game.history.length) return send(200, game);
-      if (finished(game) || game.calls >= MAX_CALLS) return fail(400, 'Limite de turnos ou chamadas.');
-      const model = game.people[nextId(game)].model;
+      if ('format' in game ? !ongoing(game) : finished(game) || game.calls >= MAX_CALLS) return fail(400, 'Limite de turnos ou chamadas.');
+      const model = game.people['format' in game ? index%2 : nextId(game)].model;
       if (model === LOCAL_GROK ? policy || !localGrok : !router) return fail(503, 'Canal indisponível.');
       while (recent.length && now - recent[0] >= 60000) recent.shift();
       if (room.pending || active >= 2 || recent.length >= 18)
@@ -235,14 +244,14 @@ export function debateApi(
       if (!quota() || session.used >= SESSION_LIMIT) return fail(429, 'Cota de falas esgotada. Volte mais tarde.');
       quota(true);
       session.used++;
-      game.calls++;
+      if(!('format' in game))game.calls++;
       recent.push(now);
       active++;
       const controller = (room.pending = new AbortController());
       res.once('close', () => controller.abort());
       try {
         const opts: AskOptions = {
-          ...prompt(game),
+          ...('format' in game ? duelPrompt(game) : prompt(game)),
           expectedModel: model,
           sessionKey: 'debate',
           temperature: 0.65,
@@ -252,9 +261,9 @@ export function debateApi(
           signal: AbortSignal.any([controller.signal, AbortSignal.timeout(TIMEOUT)]),
         };
         const raw = model === LOCAL_GROK ? await localGrok!(opts) : await askRouter(router!, model, opts);
-        const speech = publicSpeech(raw);
         if (controller.signal.aborted) return fail(409, 'Cancelado.');
-        record(game, speech);
+        if('format' in game)play(game,JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i,'').replace(/\s*```$/,'')));
+        else record(game, publicSpeech(raw));
         verified.add(model);
         failed.delete(model);
         send(200, game);

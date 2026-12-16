@@ -25,6 +25,7 @@ import {
 } from '../engine/debate';
 import { DEFAULT_DEBATE } from '../engine/scenarios';
 import { Score } from './DebateScore';
+import { DuelRoom } from './DuelRoom';
 import './debate.css';
 const colors = ['#0c766a', '#6d41b0', '#b14721', '#245db8', '#934169'];
 const tone = (i: number) => ({ '--ink': colors[i] }) as CSSProperties;
@@ -72,6 +73,7 @@ function Badge({ model, i }: { model: string; i: number }) {
 }
 
 export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; onExit: () => void }) {
+  const [legacy,setLegacy]=useState(false);
   const [topic, setTopic] = useState(() => initialTopic || read(topicKey) || DEFAULT_DEBATE.topic);
   const [options, setOptions] = useState(() => restorePrefs(read(prefsKey)));
   const { speakers, evolution, traits, observers, wins, inherit, mutation } = options;
@@ -147,6 +149,7 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
       setBusy(false);
     }
   }
+  if(!legacy)return <DuelRoom api={api} catalog={catalog} onExit={onExit} classic={()=>setLegacy(true)} login={password=>refresh('login',password)} refresh={()=>refresh()} error={error}/>;
   if (room)
     return (
       <Live
@@ -169,7 +172,7 @@ export function DebateRoom({ initialTopic, onExit }: { initialTopic?: string; on
           </button>
           <div>
             <small>COLÔNIA ZERO</small>
-            <h2>Debate e argumentação</h2>
+            <h2>Mesa clássica</h2><button onClick={()=>setLegacy(false)}>Duelo 3D</button>
           </div>
         </header>
         <div className="db-scroll" ref={scroll}>
