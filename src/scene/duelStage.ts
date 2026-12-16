@@ -55,8 +55,7 @@ export class DuelStage {
   for(const o of this.population.children)(o as T.InstancedMesh).dispose();this.population.clear();
   const small=new T.InstancedMesh(this.box, new T.MeshStandardMaterial(),people.length*3);const m=new T.Matrix4();let n=0;
   for(const p of people.slice(2)){
-   const j=p.id-2,r=5+Math.floor(j/30)*1.8,theta=(j%30)*Math.PI/15+.26*Math.floor(j/30),x=r*Math.cos(theta),z=r*Math.sin(theta)-1.6;
-   if(z>0&&Math.abs(x)<3)continue;
+   const j=p.id-2,r=5+Math.floor(j/30)*1.8,theta=2.46+(j%30)*4.46/30+.04*Math.floor(j/30),x=r*Math.cos(theta),z=r*Math.sin(theta)-1.6;
    const put=(y:number,s:number,col:string)=>{m.makeScale(s,s,s);m.setPosition(x,y,z);small.setMatrixAt(n,m);small.setColorAt(n++,new T.Color(col))};
    put(.23,.28,shirts[p.idea].color);put(.49,.265,families[family(p.model)]);if(p.share)put(.76,.16*p.share,'#ffc500');
   }

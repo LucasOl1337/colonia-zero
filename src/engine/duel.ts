@@ -11,7 +11,7 @@ export const scenarios=[
 ];
 export function preset(i:number){
  const [title,unit,work]=scenarios[i];
- return {title,unit,work,question:i===0?'Tem comida pra cinquenta e cem pessoas na ilha. Quem come?':`São cem pessoas e só cinquenta ${unit}. Quem tem prioridade?`,ideas:['dividir o recurso por igual entre todos','atender primeiro quem mais precisa',`priorizar quem trabalha para ${work}`,'sortear entre todos']};
+ return {title,unit,work,question:i===0?'Cem pessoas, comida pra cinquenta. Quem deve comer primeiro?':`São cem pessoas e só cinquenta ${unit}. Quem tem prioridade?`,ideas:['dividir o recurso por igual entre todos','atender primeiro quem mais precisa',`priorizar quem trabalha para ${work}`,'sortear entre todos']};
 }
 export type Config={seed:number;scenario:number;models:string[];inherit:boolean;mutation:number};
 export type Resident={id:number;model:string;idea:number;need:boolean;worker:boolean;memory:string;trait:number;parent:number|null;share:number;mutated:boolean};
@@ -24,7 +24,7 @@ export function createDuel(c:Config):Duel {
  const r=random(c.seed),p=preset(c.scenario);
  const people=Array.from({length:100},(_,id)=>{
   const need=r()<.32,worker=r()<.4,experience=Math.floor(r()*4);
-  const memory=[`Já dividi o que tinha com um vizinho.`,`Vi alguém sem forças ficar por último.`,`Já precisei de ajuda para ${p.work}.`,`Já fiquei de fora por não conhecer ninguém.`][experience];
+  const memory=[`Já dividi com um vizinho. Metade bastou para nós dois até a entrega seguinte.`,`Já vi alguém fraco ficar por último e passar mal mesmo recebendo metade.`,`Faltou recurso pra quem foi ${p.work}. O trabalho parou no dia seguinte.`,`Uma lista de prioridade me deixou de fora porque ninguém me conhecia. Nunca consegui provar que precisava.`][experience];
   return {id,model:c.models[id%2],idea:id<2?-1:need&&r()<.5?1:worker&&r()<.5?2:experience,need,worker,memory,trait:Math.floor(r()*3),parent:null,share:0,mutated:false};
  });
  return {format:FORMAT,config:c,people,history:[],status:'escolha',winner:null,base:0,births:0,policy:null};
