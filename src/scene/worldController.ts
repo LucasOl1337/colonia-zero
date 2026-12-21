@@ -355,8 +355,12 @@ export class World3DController {
 
   public getCanvas(): HTMLCanvasElement {
     // Always render synchronously before 2D compositor drawImage so WebGL preserveDrawingBuffer:false never reads a cleared frame
-    this.renderer.render(this.scene, this.camera);
+    this.renderFrameNow();
     return this.renderer.domElement;
+  }
+
+  private renderFrameNow(): void {
+    this.renderer.render(this.scene, this.camera);
   }
 
   public handleResize(): void {
