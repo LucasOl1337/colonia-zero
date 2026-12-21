@@ -321,7 +321,7 @@ export class SocietyMapView {
     this.carts = this.instanced(cart, std({ vertexColors: true }), 40, true);
 
     const water = new THREE.PlaneGeometry(120, 120, 110, 110).rotateX(-Math.PI / 2);
-    const mat = new THREE.MeshStandardMaterial({ color: C('#15546b'), roughness: 0.34, metalness: 0.1 });
+    const mat = new THREE.MeshStandardMaterial({ color: C('#15546b'), roughness: 0.92, metalness: 0 });
     mat.onBeforeCompile = (shader) => {
       shader.uniforms.uTime = this.waterUniforms.uTime;
       shader.uniforms.uRadius = this.waterUniforms.uRadius;
@@ -330,7 +330,7 @@ export class SocietyMapView {
         .replace(
           '#include <beginnormal_vertex>',
           `float a = position.x * 1.3 + uTime * 0.9, b = position.z * 1.7 - uTime * 0.7, c = (position.x + position.z) * 2.6 + uTime * 1.6;
-           vec3 objectNormal = normalize(vec3(-cos(a) * 0.06 - cos(c) * 0.035, 1.0, -cos(b) * 0.06 - cos(c) * 0.035));`,
+           vec3 objectNormal = normalize(vec3(-cos(a) * 0.022 - cos(c) * 0.012, 1.0, -cos(b) * 0.022 - cos(c) * 0.012));`,
         )
         .replace(
           '#include <begin_vertex>',

@@ -552,7 +552,7 @@ export class SimulationEngine {
     const snapshot = this.buildSnapshot(this.generation, died.length, res.born.length, stats, this.genAiThoughts);
     if (snapshot.dominantSpeciesId && snapshot.dominantSpeciesId !== this.dominanceAnnounced) {
       const name = this.speciesMap.get(snapshot.dominantSpeciesId)?.name ?? snapshot.dominantSpeciesId;
-      this.pushEvent('domination', `Domínio total: ${name} manda na ilha inteira`, snapshot.dominantSpeciesId);
+      this.pushEvent('domination', `${name}: domínio sobre a ilha inteira`, snapshot.dominantSpeciesId);
     }
     this.dominanceAnnounced = snapshot.dominantSpeciesId;
     this.history.push(snapshot);

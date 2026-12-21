@@ -251,7 +251,7 @@ export const DEFAULT_SPECIES_LIBRARY: Record<string, LibraryEntry> = {
     id: 'capitalistas',
     name: 'Capitalistas',
     shortDesc: 'Mercado, propriedade privada, lucro e crédito.',
-    color: '#D97706',
+    color: '#d99a0b',
     accessory: 'glasses',
     behavior: 'always-cooperate',
     stance: 'liberdade econômica, propriedade privada e concorrência',
