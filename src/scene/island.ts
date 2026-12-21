@@ -88,36 +88,34 @@ function buildSkyDome(): { mesh: THREE.Mesh; geo: THREE.SphereGeometry; mat: THR
         vec3 d = normalize(vWorldDir);
         float h = d.y;
 
-        // Storybook golden-afternoon sky palette (warm sunlit peach-cream horizon visible behind island!)
-        vec3 zenith = vec3(0.15, 0.47, 0.84);
-        vec3 midSky = vec3(0.44, 0.76, 0.97);
-        vec3 horizon = vec3(0.99, 0.93, 0.80);
-        vec3 belowMist = vec3(0.76, 0.88, 0.96);
-        vec3 deepBelow = vec3(0.56, 0.75, 0.90);
+        // Deep architectural laboratory studio atmosphere (warm directional tungsten horizon, no toy blue sky)
+        vec3 zenith = vec3(0.035, 0.065, 0.118);
+        vec3 midSky = vec3(0.075, 0.125, 0.205);
+        vec3 horizon = vec3(0.165, 0.235, 0.315);
+        vec3 belowMist = vec3(0.085, 0.130, 0.195);
+        vec3 deepBelow = vec3(0.045, 0.072, 0.115);
 
-        // Shift horizon glow slightly downward (-0.12) so elevated diorama camera sees warm atmospheric depth!
         float hs = h + 0.14;
         vec3 col;
         if (hs >= 0.0) {
-          float t1 = smoothstep(0.0, 0.28, hs);
-          float t2 = smoothstep(0.22, 0.82, hs);
+          float t1 = smoothstep(0.0, 0.30, hs);
+          float t2 = smoothstep(0.24, 0.84, hs);
           col = mix(horizon, midSky, t1);
           col = mix(col, zenith, t2);
         } else {
-          col = mix(horizon, belowMist, smoothstep(0.0, -0.18, hs));
-          col = mix(col, deepBelow, smoothstep(-0.12, -0.55, hs));
+          col = mix(horizon, belowMist, smoothstep(0.0, -0.20, hs));
+          col = mix(col, deepBelow, smoothstep(-0.14, -0.58, hs));
         }
 
-        // Warm atmospheric scattering glow around sun direction
+        // Subtle warm studio key-light atmospheric glow
         float sunDot = max(0.0, dot(d, uSunDir));
-        float warmGlow = pow(sunDot, 4.0) * 0.26;
-        float sunHalo = pow(sunDot, 28.0) * 0.36;
-        float sunDisc = smoothstep(0.9965, 0.9992, sunDot) * 0.7;
-        col += vec3(1.0, 0.89, 0.65) * (warmGlow + sunHalo) + vec3(1.0, 0.98, 0.90) * sunDisc;
+        float warmGlow = pow(sunDot, 5.0) * 0.14;
+        float sunHalo = pow(sunDot, 32.0) * 0.18;
+        col += vec3(0.86, 0.72, 0.52) * (warmGlow + sunHalo);
 
-        // Soft sunlit mist band at diorama horizon
-        float horizonBand = exp(-abs(hs) * 10.0) * 0.22;
-        col = mix(col, vec3(1.0, 0.95, 0.86), horizonBand);
+        // Soft studio horizon band
+        float horizonBand = exp(-abs(hs) * 9.0) * 0.12;
+        col = mix(col, vec3(0.24, 0.31, 0.38), horizonBand);
 
         gl_FragColor = vec4(col, 1.0);
       }
@@ -130,20 +128,14 @@ function buildSkyDome(): { mesh: THREE.Mesh; geo: THREE.SphereGeometry; mat: THR
 }
 
 function buildOakCanopyGeo(): THREE.BufferGeometry {
+  // Architectural tapered cypress cluster (matches Nano Banana diorama concept, replaces cartoon puff balls)
   const parts: THREE.BufferGeometry[] = [];
-  const specs = [
-    [0, 0.95, 0, 0.62],
-    [-0.36, 0.76, 0.2, 0.44],
-    [0.36, 0.8, 0.14, 0.42],
-    [0.05, 0.78, -0.34, 0.44],
-    [0.04, 1.32, 0.04, 0.38],
-  ];
-  for (const [x, y, z, r] of specs) {
-    const g = new THREE.SphereGeometry(r, 9, 7).toNonIndexed();
-    g.scale(1.08, 0.88, 1.06);
-    g.translate(x, y, z);
-    parts.push(g);
-  }
+  const main = new THREE.ConeGeometry(0.38, 1.55, 7).toNonIndexed();
+  main.translate(0, 1.12, 0);
+  parts.push(main);
+  const sub = new THREE.ConeGeometry(0.26, 1.05, 7).toNonIndexed();
+  sub.translate(0.24, 0.82, 0.12);
+  parts.push(sub);
   const merged = mergeGeometries(parts)!;
   parts.forEach((p) => p.dispose());
   merged.computeVertexNormals();
@@ -151,11 +143,12 @@ function buildOakCanopyGeo(): THREE.BufferGeometry {
 }
 
 function buildPineCanopyGeo(): THREE.BufferGeometry {
+  // Tall architectural conifer spire
   const parts: THREE.BufferGeometry[] = [];
   const tiers = [
-    { y: 0.78, r: 0.62, h: 0.78 },
-    { y: 1.24, r: 0.48, h: 0.72 },
-    { y: 1.66, r: 0.32, h: 0.62 },
+    { y: 0.78, r: 0.44, h: 0.92 },
+    { y: 1.32, r: 0.33, h: 0.86 },
+    { y: 1.82, r: 0.2, h: 0.72 },
   ];
   for (const t of tiers) {
     const g = new THREE.ConeGeometry(t.r, t.h, 7).toNonIndexed();
@@ -374,25 +367,26 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     { x: 33, y: -6.4, z: 20, s: 1.15, phase: 4.4 },
     { x: 3, y: -5.8, z: -42, s: 1.55, phase: 5.2 },
   ];
-  const isletTopMat = new THREE.MeshStandardMaterial({ color: 0x529b44, roughness: 0.9 });
+  const isletTopMat = new THREE.MeshStandardMaterial({ color: 0x3b5244, roughness: 0.92 });
   const isletGroup = new THREE.Group();
+  isletGroup.visible = false; // Clean architectural tabletop focus without floating storybook islets
   const isletTopInst = new THREE.InstancedMesh(isletGeos.top, isletTopMat, isletSpecs.length);
   const isletRockInst = new THREE.InstancedMesh(isletGeos.rock, cliffMat, isletSpecs.length);
   isletGroup.add(isletTopInst, isletRockInst);
   group.add(isletGroup);
   disposables.push(isletGeos.top, isletGeos.rock, isletTopMat);
 
-  // 4. Rim Storybook Trees (10 oaks + 6 alpine pines, instanced!)
-  const trunkGeo = new THREE.CylinderGeometry(0.11, 0.17, 0.85, 7);
-  trunkGeo.translate(0, 0.42, 0);
-  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x7c5032, roughness: 0.9 });
+  // 4. Rim Architectural Cypress Trees (instanced)
+  const trunkGeo = new THREE.CylinderGeometry(0.075, 0.11, 0.72, 7);
+  trunkGeo.translate(0, 0.36, 0);
+  const trunkMat = new THREE.MeshStandardMaterial({ color: 0x45372d, roughness: 0.92 });
 
   const oakGeo = buildOakCanopyGeo();
-  const oakMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.82 });
+  const oakMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
   const pineGeo = buildPineCanopyGeo();
-  const pineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 });
+  const pineMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
 
-  // Place trees in charming organic clusters along the outer edge (radius ~13.7..14.1, outside perimeter ring r=12.95)
+  // Place trees in architectural clusters along the outer edge (outside perimeter ring r=12.95)
   const treeAngles = [
     0.18, 0.42, 0.92, 1.35, 1.56, 2.08, 2.52, 2.74,
     3.28, 3.68, 4.18, 4.42, 4.92, 5.38, 5.62, 6.02,
@@ -416,8 +410,8 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
 
   const dummy = new THREE.Object3D();
   const tmpColor = new THREE.Color();
-  const oakColors = ['#3d8e3b', '#4ea13f', '#2f7a38', '#60ab42', '#358540'];
-  const pineColors = ['#256847', '#2d7650', '#1e5b3f', '#348155'];
+  const oakColors = ['#2b4638', '#335240', '#233b2f', '#3a5946', '#284234'];
+  const pineColors = ['#1f382d', '#274437', '#1a2f26', '#2f4d3f'];
 
   let oakCursor = 0;
   let pineCursor = 0;
@@ -511,7 +505,7 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     dummy.scale.set(s * 1.1, s * 0.92, s);
     dummy.updateMatrix();
     bushInst.setMatrixAt(i, dummy.matrix);
-    tmpColor.setHSL(0.28 + (detRand(i * 79) - 0.5) * 0.05, 0.52, 0.34 + detRand(i * 83) * 0.11);
+    tmpColor.setHSL(0.35 + (detRand(i * 79) - 0.5) * 0.04, 0.22, 0.22 + detRand(i * 83) * 0.08);
     bushInst.setColorAt(i, tmpColor);
   }
   bushInst.instanceMatrix.needsUpdate = true;
@@ -519,9 +513,9 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
   group.add(bushInst);
   disposables.push(bushGeo, bushMat);
 
-  // 6. Mossy rim boulders & pebbles (instanced)
+  // 6. Dark basalt rim stones & outcrops (instanced)
   const pebbleGeo = new THREE.DodecahedronGeometry(0.26, 0);
-  const pebbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+  const pebbleMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9 });
   const pebbleCount = 36;
   const pebbleInst = new THREE.InstancedMesh(pebbleGeo, pebbleMat, pebbleCount);
   pebbleInst.castShadow = true;
@@ -537,8 +531,8 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     dummy.scale.set(sx, sx * 0.52, sx * 0.85);
     dummy.updateMatrix();
     pebbleInst.setMatrixAt(i, dummy.matrix);
-    const shade = 0.56 + detRand(i * 103) * 0.16;
-    tmpColor.setRGB(shade * 0.95, shade * 0.98, shade * 1.03);
+    const shade = 0.24 + detRand(i * 103) * 0.14;
+    tmpColor.setRGB(shade * 0.92, shade * 0.96, shade * 1.06);
     pebbleInst.setColorAt(i, tmpColor);
   }
   pebbleInst.instanceMatrix.needsUpdate = true;
@@ -546,11 +540,11 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
   group.add(pebbleInst);
   disposables.push(pebbleGeo, pebbleMat);
 
-  // 7. Organic rim grass tufts (instanced)
-  const bladeGeo = new THREE.ConeGeometry(0.06, 0.34, 4);
-  bladeGeo.translate(0, 0.16, 0);
-  const bladeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84 });
-  const bladeCount = 450;
+  // 7. Subtle desaturated perimeter sedge tufts (instanced)
+  const bladeGeo = new THREE.ConeGeometry(0.055, 0.28, 4);
+  bladeGeo.translate(0, 0.14, 0);
+  const bladeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88 });
+  const bladeCount = 320;
   const bladeInst = new THREE.InstancedMesh(bladeGeo, bladeMat, bladeCount);
   bladeInst.receiveShadow = true;
   for (let i = 0; i < bladeCount; i++) {
@@ -564,11 +558,11 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     const z = Math.sin(ang) * r + jz;
     dummy.position.set(x, getGroundY(x, z) - 0.02, z);
     dummy.rotation.set((detRand(i * 31 + 5) - 0.5) * 0.35, ang + sub * 2.1, (detRand(i * 31 + 6) - 0.5) * 0.35);
-    const s = 0.72 + detRand(i * 31 + 7) * 0.7;
-    dummy.scale.set(s, s * (0.85 + detRand(i * 31 + 8) * 0.55), s);
+    const s = 0.72 + detRand(i * 31 + 7) * 0.6;
+    dummy.scale.set(s, s * (0.85 + detRand(i * 31 + 8) * 0.45), s);
     dummy.updateMatrix();
     bladeInst.setMatrixAt(i, dummy.matrix);
-    tmpColor.setHSL(0.275 + (detRand(i * 19) - 0.5) * 0.05, 0.52, 0.35 + detRand(i * 23) * 0.14);
+    tmpColor.setHSL(0.32 + (detRand(i * 19) - 0.5) * 0.04, 0.2, 0.24 + detRand(i * 23) * 0.09);
     bladeInst.setColorAt(i, tmpColor);
   }
   bladeInst.instanceMatrix.needsUpdate = true;
@@ -576,54 +570,32 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
   group.add(bladeInst);
   disposables.push(bladeGeo, bladeMat);
 
-  // 8. Colorful storybook wildflowers along the rim (instanced)
-  const flowerGeo = new THREE.DodecahedronGeometry(0.088, 0);
-  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.45 });
-  const flowerCount = 64;
-  const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, flowerCount);
-  const flowerPalette = ['#ffe45e', '#ff8fab', '#ffffff', '#c8b6ff', '#ffd166', '#ffb4a2'];
-  for (let i = 0; i < flowerCount; i++) {
-    const cluster = Math.floor(i / 2);
-    const ang = detRand(cluster * 83 + 2) * Math.PI * 2 + (i % 2) * 0.025;
-    const r = radius - 1.55 + detRand(cluster * 89 + 4) * 1.1;
-    const x = Math.cos(ang) * r;
-    const z = Math.sin(ang) * r;
-    dummy.position.set(x, getGroundY(x, z) + 0.09, z);
-    dummy.scale.set(1.15, 0.58, 1.15);
-    dummy.rotation.set(0, ang, 0);
-    dummy.updateMatrix();
-    flowerInst.setMatrixAt(i, dummy.matrix);
-    tmpColor.set(flowerPalette[i % flowerPalette.length]);
-    flowerInst.setColorAt(i, tmpColor);
-  }
-  flowerInst.instanceMatrix.needsUpdate = true;
-  if (flowerInst.instanceColor) flowerInst.instanceColor.needsUpdate = true;
+  // 8. Wildflowers disabled for adult architectural laboratory aesthetic
+  const flowerGeo = new THREE.DodecahedronGeometry(0.05, 0);
+  const flowerMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 });
+  const flowerCount = 0;
+  const flowerInst = new THREE.InstancedMesh(flowerGeo, flowerMat, 1);
+  flowerInst.count = 0;
+  flowerInst.visible = false;
   group.add(flowerInst);
   disposables.push(flowerGeo, flowerMat);
 
-  // 9. Sculpted multi-puff clouds in a single InstancedMesh (1 draw call!)
+  // 9. Cartoon clouds disabled (clean architectural studio atmosphere saves GPU fill & draw calls)
   const cloudGeo = buildCloudGeo();
   const cloudMat = new THREE.MeshStandardMaterial({
-    color: 0xfffcf5,
+    color: 0xcbd5e1,
     roughness: 0.96,
     metalness: 0.0,
   });
-  const cloudSpecs = [
-    { x: -21.5, y: 2.8, z: -15.5, s: 1.75, rot: 0.2 },
-    { x: 21.0, y: 3.4, z: -14.5, s: 1.9, rot: -0.35 },
-    { x: -20.5, y: -1.8, z: 11.5, s: 1.4, rot: 0.55 },
-    { x: 21.5, y: -1.1, z: 10.5, s: 1.5, rot: -0.2 },
-    { x: 0.8, y: 4.5, z: -25.0, s: 2.2, rot: 0.08 },
-    { x: -12.0, y: 6.2, z: -27.5, s: 1.55, rot: 0.45 },
-    { x: 15.0, y: 5.5, z: -26.0, s: 1.6, rot: -0.5 },
-    { x: -1.5, y: -3.6, z: 22.0, s: 1.35, rot: 0.15 },
-  ];
-  const cloudInst = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudSpecs.length);
+  const cloudSpecs: Array<{ x: number; y: number; z: number; s: number; rot: number }> = [];
+  const cloudInst = new THREE.InstancedMesh(cloudGeo, cloudMat, 1);
+  cloudInst.count = 0;
+  cloudInst.visible = false;
   group.add(cloudInst);
   disposables.push(cloudGeo, cloudMat);
 
-  // 10. Floating sunlit meadow pollen motes (1 draw call!)
-  const moteCount = 48;
+  // 10. Subtle atmospheric dust motes (low opacity laboratory ambiance)
+  const moteCount = 32;
   const motePositions = new Float32Array(moteCount * 3);
   const moteBase: Array<{ x: number; y: number; z: number; phase: number; speed: number }> = [];
   for (let i = 0; i < moteCount; i++) {
@@ -632,7 +604,7 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     const x = Math.cos(ang) * r;
     const y = 0.5 + detRand(i * 131 + 5) * 3.8;
     const z = Math.sin(ang) * r;
-    moteBase.push({ x, y, z, phase: detRand(i * 137) * Math.PI * 2, speed: 0.4 + detRand(i * 139) * 0.5 });
+    moteBase.push({ x, y, z, phase: detRand(i * 137) * Math.PI * 2, speed: 0.35 + detRand(i * 139) * 0.4 });
     motePositions[i * 3] = x;
     motePositions[i * 3 + 1] = y;
     motePositions[i * 3 + 2] = z;
@@ -641,25 +613,26 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
   moteGeo.setAttribute('position', new THREE.BufferAttribute(motePositions, 3));
   const moteMat = new THREE.PointsMaterial({
     map: textures.sparkleMap,
-    size: 0.28,
+    size: 0.22,
     transparent: true,
-    opacity: 0.68,
+    opacity: 0.28,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    color: 0xfff3b0,
+    color: 0xd8e6f2,
   });
   const motePoints = new THREE.Points(moteGeo, moteMat);
   motePoints.frustumCulled = false;
   group.add(motePoints);
   disposables.push(moteGeo, moteMat);
 
-  // 11. Instanced Scenario Spots (massive draw-call reduction: 4–7 draw calls total instead of 150–350!)
-  const padGeo = new THREE.CylinderGeometry(0.62, 0.7, 0.036, 22);
+  // 11. Instanced Architectural Territory Pads & Resource Modules
+  const padGeo = new THREE.CylinderGeometry(0.64, 0.72, 0.045, 20);
   const padMat = new THREE.MeshStandardMaterial({
     map: textures.spotMap,
     normalMap: textures.spotNormal,
-    normalScale: new THREE.Vector2(0.55, 0.55),
-    roughness: 0.94,
+    normalScale: new THREE.Vector2(0.42, 0.42),
+    roughness: 0.88,
+    metalness: 0.08,
     color: 0xffffff,
   });
   const padInst = new THREE.InstancedMesh(padGeo, padMat, MAX_SPOTS);
@@ -669,32 +642,31 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
   disposables.push(padGeo, padMat);
 
   const stoneRingGeo = buildSpotStoneRingGeo();
-  const stoneRingMat = new THREE.MeshStandardMaterial({ color: 0x9aa4a0, roughness: 0.9 });
+  const stoneRingMat = new THREE.MeshStandardMaterial({ color: 0x4b5563, roughness: 0.9 });
   const stoneRingInst = new THREE.InstancedMesh(stoneRingGeo, stoneRingMat, MAX_SPOTS);
   stoneRingInst.receiveShadow = true;
   stoneRingInst.count = 0;
   group.add(stoneRingInst);
   disposables.push(stoneRingGeo, stoneRingMat);
 
-  // Soft platter disk under food items for crisp visual contrast
-  const platterGeo = new THREE.CylinderGeometry(0.38, 0.42, 0.024, 18);
-  const platterMat = new THREE.MeshStandardMaterial({ color: 0x9c6c42, roughness: 0.76, metalness: 0.04 });
+  // Dark slate tray under food supplies
+  const platterGeo = new THREE.CylinderGeometry(0.38, 0.42, 0.024, 16);
+  const platterMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.76, metalness: 0.22 });
   const platterInst = new THREE.InstancedMesh(platterGeo, platterMat, MAX_SPOTS);
   platterInst.receiveShadow = true;
   platterInst.count = 0;
   group.add(platterInst);
   disposables.push(platterGeo, platterMat);
 
-  // Food (pão de queijo): appetizing plump golden bun (lightweight 10x8 sphere = 60% fewer tris!)
-  const breadGeo = new THREE.SphereGeometry(0.215, 10, 8);
-  breadGeo.scale(1.12, 0.82, 1.06);
+  // Sober architectural grain/supply cylinder module (replaces cartoon pão de queijo)
+  const breadGeo = new THREE.CylinderGeometry(0.18, 0.205, 0.16, 10);
   const breadMat = new THREE.MeshStandardMaterial({
     map: textures.breadMap,
     normalMap: textures.breadNormal,
-    normalScale: new THREE.Vector2(0.95, 0.95),
-    color: 0xffe09a,
-    roughness: 0.58,
-    metalness: 0.04,
+    normalScale: new THREE.Vector2(0.6, 0.6),
+    color: 0xe6cfa0,
+    roughness: 0.72,
+    metalness: 0.08,
   });
 
   // Economy / Politics coins

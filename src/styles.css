@@ -25,7 +25,7 @@ body,
   overflow: hidden;
   font-family: 'Inter', system-ui, -apple-system, sans-serif;
   color: var(--text-main);
-  background: #8cc9fb;
+  background: #0b1220;
 }
 
 .app-shell {
@@ -62,7 +62,8 @@ body,
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, #b6ddff, #f4efe6);
+  background: radial-gradient(circle at 50% 42%, #152438, #09111e);
+  color: #e2e8f0;
   padding: 24px;
   text-align: center;
 }

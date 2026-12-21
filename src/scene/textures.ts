@@ -119,7 +119,7 @@ export interface TextureBundle {
 }
 
 export function createProceduralTextures(): TextureBundle {
-  // 1. Rich painterly storybook meadow grass (512x512, non-tiling island-wide map for rich radial shading & clover variation!)
+  // 1. Architectural topographic terrain map (desaturated sage-olive + subtle elevation contour lines & lab grid)
   const grassSize = 512;
   const grassCanvas = document.createElement('canvas');
   grassCanvas.width = grassSize;
@@ -143,42 +143,33 @@ export function createProceduralTextures(): TextureBundle {
       const dx = (u - 0.5) * 2;
       const rad = Math.min(1, Math.sqrt(dx * dx + dy * dy));
 
-      const macro = tileableFbm(u, v, 5, 4, 11);
-      const patch = tileableFbm(u, v, 10, 3, 53);
-      const blade = tileableFbm(u * 2.0, v * 2.0, 22, 3, 29);
-      const micro = tileableNoise(u, v, 64, 47);
+      const macro = tileableFbm(u, v, 4, 4, 11);
+      const patch = tileableFbm(u, v, 8, 3, 53);
+      const grain = tileableNoise(u, v, 48, 47);
 
-      const h = macro * 0.4 + blade * 0.42 + micro * 0.18;
+      // Subtle topographic elevation bands (architectural scale-model contours)
+      const elev = (1 - rad * 0.72) * 0.65 + macro * 0.35;
+      const bandPhase = (elev * 14.0) % 1.0;
+      const contourEdge = bandPhase < 0.055 || bandPhase > 0.945 ? 1.0 : 0.0;
+      const stepShade = Math.floor(elev * 14.0) / 14.0;
+
+      const h = macro * 0.45 + stepShade * 0.35 + grain * 0.2;
       grassHeight[y * grassSize + x] = h;
 
-      // Rich emerald-clover sunlit meadow: warm golden-green center -> deeper lush forest-emerald rim
-      const rimShade = Math.max(0, (rad - 0.62) / 0.38);
-      const warmSun = Math.max(0, 1 - rad * 0.95) * (0.55 + patch * 0.45);
-      const cloverDark = Math.max(0, patch - 0.58) * 1.4;
+      // Desaturated mossy-olive / sage slate terrain — high readability for bright faction pawns & flags
+      const rimShade = Math.max(0, (rad - 0.66) / 0.34);
+      const warmLight = Math.max(0, 1 - rad * 0.9) * (0.5 + patch * 0.5);
 
-      const r =
-        54 +
-        macro * 34 +
-        blade * 16 +
-        warmSun * 22 -
-        rimShade * 20 -
-        cloverDark * 12 -
-        micro * 6;
-      const g =
-        118 +
-        macro * 36 +
-        blade * 22 +
-        warmSun * 18 -
-        rimShade * 28 -
-        cloverDark * 14 -
-        micro * 6;
-      const b =
-        42 +
-        macro * 16 +
-        blade * 10 -
-        warmSun * 6 -
-        rimShade * 10 +
-        cloverDark * 8;
+      let r = 68 + stepShade * 26 + macro * 18 + warmLight * 12 - rimShade * 20 - grain * 5;
+      let g = 86 + stepShade * 28 + macro * 18 + warmLight * 10 - rimShade * 22 - grain * 5;
+      let b = 66 + stepShade * 18 + macro * 14 + rimShade * 4 - grain * 4;
+
+      // Subtle darker architectural contour line
+      if (contourEdge > 0.5 && rad < 0.94) {
+        r -= 14;
+        g -= 16;
+        b -= 12;
+      }
 
       const idx = (y * grassSize + x) * 4;
       gImg.data[idx] = Math.min(255, Math.max(0, Math.round(r)));
@@ -186,7 +177,7 @@ export function createProceduralTextures(): TextureBundle {
       gImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round(b)));
       gImg.data[idx + 3] = 255;
 
-      const roughVal = Math.round(202 + (1 - h) * 42);
+      const roughVal = Math.round(212 + (1 - h) * 32);
       rImg.data[idx] = roughVal;
       rImg.data[idx + 1] = roughVal;
       rImg.data[idx + 2] = roughVal;
@@ -196,39 +187,33 @@ export function createProceduralTextures(): TextureBundle {
   gCtx.putImageData(gImg, 0, 0);
   rCtx.putImageData(rImg, 0, 0);
 
-  // Delicate hand-painted grass tufts & clover flecks across the meadow
-  gCtx.lineCap = 'round';
-  for (let i = 0; i < 1800; i++) {
-    const px = hash2(i, 3, 91) * grassSize;
-    const py = hash2(i, 7, 91) * grassSize;
-    const len = 4 + hash2(i, 13, 91) * 7;
-    const kind = i % 5;
-    gCtx.globalAlpha = kind === 0 ? 0.22 : 0.14;
-    gCtx.strokeStyle = kind === 0 ? '#a9d962' : kind === 1 ? '#295f2c' : '#3d8035';
-    gCtx.lineWidth = kind === 0 ? 1.5 : 1.1;
+  // Faint cartographic coordinate grid & radial rings (laboratory tabletop feel)
+  gCtx.save();
+  gCtx.strokeStyle = 'rgba(218, 232, 224, 0.09)';
+  gCtx.lineWidth = 1;
+  const step = grassSize / 12;
+  for (let i = 1; i < 12; i++) {
+    const p = Math.round(i * step) + 0.5;
     gCtx.beginPath();
-    gCtx.moveTo(px, py);
-    gCtx.lineTo(px + (hash2(i, 19, 91) - 0.5) * 4, py - len);
+    gCtx.moveTo(p, 0);
+    gCtx.lineTo(p, grassSize);
+    gCtx.moveTo(0, p);
+    gCtx.lineTo(grassSize, p);
     gCtx.stroke();
   }
-  // Tiny subtle sunlit dandelion/clover dots
-  gCtx.globalAlpha = 0.28;
-  for (let i = 0; i < 140; i++) {
-    const px = hash2(i, 29, 107) * grassSize;
-    const py = hash2(i, 37, 107) * grassSize;
-    gCtx.fillStyle = i % 3 === 0 ? '#f4e88a' : '#85c955';
+  gCtx.strokeStyle = 'rgba(220, 236, 230, 0.12)';
+  for (const frac of [0.22, 0.44, 0.68, 0.88]) {
     gCtx.beginPath();
-    gCtx.arc(px, py, 1.3 + hash2(i, 41, 107) * 1.4, 0, Math.PI * 2);
-    gCtx.fill();
+    gCtx.arc(grassSize / 2, grassSize / 2, (grassSize / 2) * frac, 0, Math.PI * 2);
+    gCtx.stroke();
   }
-  gCtx.globalAlpha = 1;
+  gCtx.restore();
 
-  // Non-repeating (1x) planar meadow map so the warm center -> lush rim vignette frames the island!
   const grassMap = makeCanvasTexture(grassCanvas, 1, true, true);
-  const grassNormal = heightToNormalTexture(grassHeight, grassSize, 1.15, 4);
+  const grassNormal = heightToNormalTexture(grassHeight, grassSize, 1.0, 2);
   const grassRoughness = makeCanvasTexture(roughCanvas, 2, false);
 
-  // 2. Sculpted warm terracotta topsoil -> layered sandstone -> cool slate-blue bedrock (256x256)
+  // 2. Stratified dark basalt / geological slate cliff underside (256x256)
   const cliffSize = 256;
   const cliffCanvas = document.createElement('canvas');
   cliffCanvas.width = cliffSize;
@@ -241,22 +226,22 @@ export function createProceduralTextures(): TextureBundle {
     const v = y / cliffSize;
     for (let x = 0; x < cliffSize; x++) {
       const u = x / cliffSize;
-      const warp = tileableFbm(u, v, 5, 3, 73) * 0.12;
-      const strata = Math.sin((v * 7.5 + warp * 9) * Math.PI * 2) * 0.5 + 0.5;
+      const warp = tileableFbm(u, v, 5, 3, 73) * 0.1;
+      const strata = Math.sin((v * 9.0 + warp * 8) * Math.PI * 2) * 0.5 + 0.5;
       const rock = tileableFbm(u, v, 10, 4, 83);
-      const cracks = tileableNoise(u, v, 24, 97);
-      const h = strata * 0.4 + rock * 0.45 + cracks * 0.15;
+      const cracks = tileableNoise(u, v, 28, 97);
+      const h = strata * 0.42 + rock * 0.43 + cracks * 0.15;
       cliffHeight[y * cliffSize + x] = h;
 
-      // Topsoil (v near 1 in Lathe UV = upper edge) -> warm ochre -> cool slate stone at base
-      const topMix = Math.min(1, Math.max(0, (v - 0.55) / 0.45));
-      const soilR = 148 + strata * 22 - rock * 18;
-      const soilG = 96 + strata * 16 - rock * 14;
-      const soilB = 60 + strata * 10 - rock * 10;
+      // Upper mineral earth band transitioning cleanly into cold dark basalt bedrock
+      const topMix = Math.min(1, Math.max(0, (v - 0.72) / 0.28));
+      const soilR = 78 + strata * 14 - rock * 10;
+      const soilG = 72 + strata * 12 - rock * 10;
+      const soilB = 60 + strata * 10 - rock * 8;
 
-      const stoneR = 82 + strata * 16 + rock * 28;
-      const stoneG = 94 + strata * 14 + rock * 26;
-      const stoneB = 114 + strata * 12 + rock * 26;
+      const stoneR = 40 + strata * 16 + rock * 22;
+      const stoneG = 46 + strata * 16 + rock * 24;
+      const stoneB = 56 + strata * 18 + rock * 26;
 
       const idx = (y * cliffSize + x) * 4;
       cImg.data[idx] = Math.round(stoneR * (1 - topMix) + soilR * topMix);
@@ -267,9 +252,9 @@ export function createProceduralTextures(): TextureBundle {
   }
   cCtx.putImageData(cImg, 0, 0);
   const cliffMap = makeCanvasTexture(cliffCanvas, 3, true);
-  const cliffNormal = heightToNormalTexture(cliffHeight, cliffSize, 2.8, 3);
+  const cliffNormal = heightToNormalTexture(cliffHeight, cliffSize, 3.1, 3);
 
-  // 3. Ultra-smooth velvet matte-vinyl micro-grain for creatures (NO bumpy orange peel!)
+  // 3. Matte architectural ceramic / resin micro-texture for figurines (128x128)
   const claySize = 128;
   const clayHeight = new Float32Array(claySize * claySize);
   const clayRoughCanvas = document.createElement('canvas');
@@ -283,12 +268,12 @@ export function createProceduralTextures(): TextureBundle {
     for (let x = 0; x < claySize; x++) {
       const u = x / claySize;
       const soft = tileableFbm(u, v, 6, 2, 131);
-      const grain = tileableNoise(u, v, 32, 157);
-      const h = soft * 0.75 + grain * 0.25;
+      const grain = tileableNoise(u, v, 36, 157);
+      const h = soft * 0.7 + grain * 0.3;
       clayHeight[y * claySize + x] = h;
 
       const idx = (y * claySize + x) * 4;
-      const rv = Math.round(148 + h * 28);
+      const rv = Math.round(176 + h * 26); // Refined matte stoneware ceramic
       crImg.data[idx] = rv;
       crImg.data[idx + 1] = rv;
       crImg.data[idx + 2] = rv;
@@ -296,10 +281,10 @@ export function createProceduralTextures(): TextureBundle {
     }
   }
   crCtx.putImageData(crImg, 0, 0);
-  const clayNormal = heightToNormalTexture(clayHeight, claySize, 0.22, 2);
+  const clayNormal = heightToNormalTexture(clayHeight, claySize, 0.18, 2);
   const clayRoughness = makeCanvasTexture(clayRoughCanvas, 2, false);
 
-  // 4. Appetizing golden caramelized pão de queijo texture (256x256)
+  // 4. Sober amber-wheat grain / supply module texture (replaces cartoon bun look)
   const breadSize = 256;
   const breadCanvas = document.createElement('canvas');
   breadCanvas.width = breadSize;
@@ -312,16 +297,14 @@ export function createProceduralTextures(): TextureBundle {
     const v = y / breadSize;
     for (let x = 0; x < breadSize; x++) {
       const u = x / breadSize;
-      const crust = tileableFbm(u, v, 8, 4, 211);
-      const toast = tileableFbm(u, v, 14, 3, 223);
-      const pore = tileableNoise(u, v, 40, 227);
-      const h = crust * 0.55 + toast * 0.3 + pore * 0.15;
+      const weave = tileableFbm(u, v, 10, 3, 211);
+      const grain = tileableNoise(u, v, 32, 227);
+      const h = weave * 0.65 + grain * 0.35;
       breadHeight[y * breadSize + x] = h;
 
-      const browned = Math.max(0, toast - 0.52) * 2.1;
-      const r = 248 - browned * 52 - (1 - crust) * 14;
-      const g = 188 - browned * 82 - (1 - crust) * 22;
-      const b = 82 - browned * 56 - (1 - crust) * 18;
+      const r = 196 + weave * 22 - grain * 14;
+      const g = 158 + weave * 18 - grain * 14;
+      const b = 96 + weave * 12 - grain * 10;
 
       const idx = (y * breadSize + x) * 4;
       bImg.data[idx] = Math.min(255, Math.max(0, Math.round(r)));
@@ -332,9 +315,9 @@ export function createProceduralTextures(): TextureBundle {
   }
   bCtx.putImageData(bImg, 0, 0);
   const breadMap = makeCanvasTexture(breadCanvas, 1, true);
-  const breadNormal = heightToNormalTexture(breadHeight, breadSize, 2.2, 1);
+  const breadNormal = heightToNormalTexture(breadHeight, breadSize, 1.4, 1);
 
-  // 5. Cozy warm sandy-earth picnic clearing pad with mossy border (256x256)
+  // 5. Clean slate architectural territory pad with subtle bevel ring (256x256)
   const spotSize = 256;
   const spotCanvas = document.createElement('canvas');
   spotCanvas.width = spotSize;
@@ -350,30 +333,25 @@ export function createProceduralTextures(): TextureBundle {
       const dx = (u - 0.5) * 2;
       const dy = (v - 0.5) * 2;
       const dist = Math.sqrt(dx * dx + dy * dy);
-      const n = tileableFbm(u, v, 10, 3, 307);
-      spotHeight[y * spotSize + x] = n * 0.6 + (1 - Math.min(1, dist)) * 0.4;
+      const n = tileableFbm(u, v, 12, 3, 307);
+      spotHeight[y * spotSize + x] = n * 0.55 + (1 - Math.min(1, dist)) * 0.45;
 
-      // Warm sunlit sand/soil center -> mossy green outer transition ring
-      const ring = Math.max(0, Math.min(1, (dist - 0.56) * 2.6));
-      const innerR = 166 + n * 28;
-      const innerG = 142 + n * 24;
-      const innerB = 96 + n * 18;
-      const outerR = 64 + n * 18;
-      const outerG = 114 + n * 22;
-      const outerB = 50 + n * 14;
+      // Clean neutral-light concrete/slate surface so instanceColor tints cleanly in Societies!
+      const rim = Math.abs(dist - 0.84) < 0.05 ? 1 : 0;
+      const base = 198 + n * 24 - (dist > 0.88 ? 36 : 0) + rim * 22;
 
       const idx = (y * spotSize + x) * 4;
-      sImg.data[idx] = Math.round(innerR * (1 - ring) + outerR * ring);
-      sImg.data[idx + 1] = Math.round(innerG * (1 - ring) + outerG * ring);
-      sImg.data[idx + 2] = Math.round(innerB * (1 - ring) + outerB * ring);
+      sImg.data[idx] = Math.min(255, Math.max(0, Math.round(base * 0.96)));
+      sImg.data[idx + 1] = Math.min(255, Math.max(0, Math.round(base * 0.99)));
+      sImg.data[idx + 2] = Math.min(255, Math.max(0, Math.round(base * 1.02)));
       sImg.data[idx + 3] = 255;
     }
   }
   sCtx.putImageData(sImg, 0, 0);
   const spotMap = makeCanvasTexture(spotCanvas, 1, true, true);
-  const spotNormal = heightToNormalTexture(spotHeight, spotSize, 1.4, 1);
+  const spotNormal = heightToNormalTexture(spotHeight, spotSize, 1.1, 1);
 
-  // 6. Gold coin texture (256x256)
+  // 6. Brushed brass capital token texture (geometric rings, no cartoon $)
   const coinSize = 256;
   const coinCanvas = document.createElement('canvas');
   coinCanvas.width = coinSize;
@@ -381,105 +359,105 @@ export function createProceduralTextures(): TextureBundle {
   const coCtx = coinCanvas.getContext('2d')!;
   const coinHeight = new Float32Array(coinSize * coinSize);
 
-  const grad = coCtx.createRadialGradient(110, 105, 16, 128, 128, 126);
-  grad.addColorStop(0, '#fff4b0');
-  grad.addColorStop(0.55, '#f2bd32');
-  grad.addColorStop(0.92, '#c88814');
-  grad.addColorStop(1, '#965e08');
+  const grad = coCtx.createRadialGradient(112, 108, 16, 128, 128, 126);
+  grad.addColorStop(0, '#ebd8a4');
+  grad.addColorStop(0.58, '#c69d4b');
+  grad.addColorStop(0.92, '#8d6b28');
+  grad.addColorStop(1, '#684e1c');
   coCtx.fillStyle = grad;
   coCtx.fillRect(0, 0, coinSize, coinSize);
 
-  coCtx.strokeStyle = '#ffefaa';
-  coCtx.lineWidth = 10;
+  coCtx.strokeStyle = '#f2e4bd';
+  coCtx.lineWidth = 8;
   coCtx.beginPath();
-  coCtx.arc(128, 128, 102, 0, Math.PI * 2);
+  coCtx.arc(128, 128, 100, 0, Math.PI * 2);
   coCtx.stroke();
 
-  coCtx.fillStyle = '#925d08';
-  coCtx.font = 'bold 92px sans-serif';
-  coCtx.textAlign = 'center';
-  coCtx.textBaseline = 'middle';
-  coCtx.fillText('$', 128, 134);
+  coCtx.strokeStyle = '#6c5019';
+  coCtx.lineWidth = 7;
+  coCtx.beginPath();
+  coCtx.arc(128, 128, 52, 0, Math.PI * 2);
+  coCtx.stroke();
 
   for (let y = 0; y < coinSize; y++) {
     for (let x = 0; x < coinSize; x++) {
       const dx = (x - 128) / 128;
       const dy = (y - 128) / 128;
       const d = Math.sqrt(dx * dx + dy * dy);
-      const rim = Math.abs(d - 0.8) < 0.08 ? 0.9 : 0.4;
-      coinHeight[y * coinSize + x] = rim + hash2(x, y, 401) * 0.08;
+      const rim = Math.abs(d - 0.78) < 0.07 || Math.abs(d - 0.4) < 0.05 ? 0.88 : 0.42;
+      coinHeight[y * coinSize + x] = rim + hash2(x, y, 401) * 0.06;
     }
   }
   const coinMap = makeCanvasTexture(coinCanvas, 1, true);
-  const coinNormal = heightToNormalTexture(coinHeight, coinSize, 2.2, 1);
+  const coinNormal = heightToNormalTexture(coinHeight, coinSize, 1.8, 1);
 
-  // 6b. Striped market awning
+  // 6b. Sober architectural canopy awning (slate-teal & warm stone)
   const awningCanvas = document.createElement('canvas');
   awningCanvas.width = 128;
   awningCanvas.height = 32;
   const aCtx = awningCanvas.getContext('2d')!;
   const stripes = 8;
   for (let i = 0; i < stripes; i++) {
-    aCtx.fillStyle = i % 2 === 0 ? '#dc4c3e' : '#fff5e4';
+    aCtx.fillStyle = i % 2 === 0 ? '#26384c' : '#cbd5e1';
     aCtx.fillRect((i * 128) / stripes, 0, 128 / stripes + 1, 32);
   }
-  aCtx.fillStyle = 'rgba(0, 0, 0, 0.16)';
+  aCtx.fillStyle = 'rgba(0, 0, 0, 0.22)';
   aCtx.fillRect(0, 26, 128, 6);
   const awningMap = makeCanvasTexture(awningCanvas, 1, true, true);
 
-  // 7. Soft ambient occlusion contact shadow disk (128x128)
+  // 7. Crisp architectural ambient occlusion contact shadow disk (128x128)
   const csCanvas = document.createElement('canvas');
   csCanvas.width = 128;
   csCanvas.height = 128;
   const csCtx = csCanvas.getContext('2d')!;
   const csGrad = csCtx.createRadialGradient(64, 64, 6, 64, 64, 62);
-  csGrad.addColorStop(0, 'rgba(14, 34, 18, 0.56)');
-  csGrad.addColorStop(0.48, 'rgba(14, 34, 18, 0.30)');
-  csGrad.addColorStop(0.78, 'rgba(14, 34, 18, 0.09)');
-  csGrad.addColorStop(1, 'rgba(14, 34, 18, 0.0)');
+  csGrad.addColorStop(0, 'rgba(8, 14, 22, 0.62)');
+  csGrad.addColorStop(0.5, 'rgba(8, 14, 22, 0.34)');
+  csGrad.addColorStop(0.8, 'rgba(8, 14, 22, 0.10)');
+  csGrad.addColorStop(1, 'rgba(8, 14, 22, 0.0)');
   csCtx.fillStyle = csGrad;
   csCtx.fillRect(0, 0, 128, 128);
   const contactShadowMap = makeCanvasTexture(csCanvas, 1, true, true);
 
-  // 8. Soft luminous VFX action ring (128x128)
+  // 8. Clean telemetry action ring (128x128)
   const vrCanvas = document.createElement('canvas');
   vrCanvas.width = 128;
   vrCanvas.height = 128;
   const vrCtx = vrCanvas.getContext('2d')!;
-  const vrGrad = vrCtx.createRadialGradient(64, 64, 34, 64, 64, 62);
+  const vrGrad = vrCtx.createRadialGradient(64, 64, 38, 64, 64, 62);
   vrGrad.addColorStop(0, 'rgba(255,255,255,0)');
-  vrGrad.addColorStop(0.45, 'rgba(255,255,255,0.22)');
-  vrGrad.addColorStop(0.76, 'rgba(255,255,255,0.95)');
-  vrGrad.addColorStop(0.89, 'rgba(255,255,255,0.55)');
+  vrGrad.addColorStop(0.55, 'rgba(255,255,255,0.14)');
+  vrGrad.addColorStop(0.8, 'rgba(255,255,255,0.92)');
+  vrGrad.addColorStop(0.9, 'rgba(255,255,255,0.45)');
   vrGrad.addColorStop(1, 'rgba(255,255,255,0)');
   vrCtx.fillStyle = vrGrad;
   vrCtx.fillRect(0, 0, 128, 128);
   const vfxRingMap = makeCanvasTexture(vrCanvas, 1, true, true);
 
-  // 9. Soft glowing sun-mote / sparkle sprite (64x64)
+  // 9. Subtle studio light dust sprite (64x64)
   const spCanvas = document.createElement('canvas');
   spCanvas.width = 64;
   spCanvas.height = 64;
   const spCtx = spCanvas.getContext('2d')!;
-  const spGrad = spCtx.createRadialGradient(32, 32, 2, 32, 32, 30);
-  spGrad.addColorStop(0, 'rgba(255,252,230,1)');
-  spGrad.addColorStop(0.35, 'rgba(255,244,195,0.75)');
-  spGrad.addColorStop(1, 'rgba(255,244,195,0)');
+  const spGrad = spCtx.createRadialGradient(32, 32, 1, 32, 32, 28);
+  spGrad.addColorStop(0, 'rgba(226,238,248,0.85)');
+  spGrad.addColorStop(0.4, 'rgba(186,210,232,0.45)');
+  spGrad.addColorStop(1, 'rgba(186,210,232,0)');
   spCtx.fillStyle = spGrad;
   spCtx.fillRect(0, 0, 64, 64);
   const sparkleMap = makeCanvasTexture(spCanvas, 1, true, true);
 
-  // 10. Rich atmospheric sky backdrop fallback gradient
+  // 10. Deep architectural slate-navy studio backdrop gradient (replaces childish sky-blue)
   const skyCanvas = document.createElement('canvas');
   skyCanvas.width = 32;
   skyCanvas.height = 512;
   const skyCtx = skyCanvas.getContext('2d')!;
   const skyGrad = skyCtx.createLinearGradient(0, 0, 0, 512);
-  skyGrad.addColorStop(0, '#226ec2');
-  skyGrad.addColorStop(0.42, '#65b8f4');
-  skyGrad.addColorStop(0.72, '#cfe9fb');
-  skyGrad.addColorStop(0.9, '#fce7c8');
-  skyGrad.addColorStop(1, '#d8e9f5');
+  skyGrad.addColorStop(0, '#09111e');
+  skyGrad.addColorStop(0.4, '#111d30');
+  skyGrad.addColorStop(0.7, '#1d2f45');
+  skyGrad.addColorStop(0.86, '#2b3d52');
+  skyGrad.addColorStop(1, '#121c2a');
   skyCtx.fillStyle = skyGrad;
   skyCtx.fillRect(0, 0, 32, 512);
   const skyTexture = new THREE.CanvasTexture(skyCanvas);

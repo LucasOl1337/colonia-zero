@@ -185,8 +185,6 @@ export class World3DController {
   private sun!: THREE.DirectionalLight;
   private quality: GraphicsQuality = 'alta';
   private renderPaused = false;
-  private renderedThisTurn = false;
-  private turnResetScheduled = false;
 
   private raycaster = new THREE.Raycaster();
   private pointerDownPos = { x: 0, y: 0 };
@@ -225,13 +223,13 @@ export class World3DController {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.02;
+    this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.textures = createProceduralTextures();
     this.scene.background = this.textures.skyTexture;
-    this.scene.fog = new THREE.FogExp2(0xd5eaf9, 0.0048);
+    this.scene.fog = new THREE.FogExp2(0x132033, 0.0042);
 
     this.camera = new THREE.PerspectiveCamera(38, width / height, 0.25, 220);
     this.camera.position.copy(this.desiredCamPos);
@@ -254,12 +252,11 @@ export class World3DController {
       this.followEntering = 0;
     });
 
-    // Golden-afternoon storybook three-point lighting with rich warm-key / cool-shadow contrast
-    // (Clean analytic lights avoid heavy per-pixel PMREM IBL sampling across 1080p MSAA!)
-    const hemi = new THREE.HemisphereLight(0x96d2ff, 0x355c3a, 0.84);
+    // Architectural laboratory three-point studio lighting (warm tungsten key + cool steel rim, translated from Veo/Nano Banana studies)
+    const hemi = new THREE.HemisphereLight(0xa8c6e8, 0x1c2724, 0.88);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xffe8c6, 2.55);
+    const sun = new THREE.DirectionalLight(0xffe6c4, 2.55);
     sun.position.set(18, 24, 14);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
@@ -275,7 +272,7 @@ export class World3DController {
     this.scene.add(sun);
     this.sun = sun;
 
-    const rim = new THREE.DirectionalLight(0x94dcff, 0.96);
+    const rim = new THREE.DirectionalLight(0x7ec4f8, 1.25);
     rim.position.set(-16, 11, -18);
     this.scene.add(rim);
 
@@ -357,22 +354,9 @@ export class World3DController {
   }
 
   public getCanvas(): HTMLCanvasElement {
-    if (!this.renderedThisTurn) {
-      this.renderFrameNow();
-    }
-    return this.renderer.domElement;
-  }
-
-  private renderFrameNow(): void {
+    // Always render synchronously before 2D compositor drawImage so WebGL preserveDrawingBuffer:false never reads a cleared frame
     this.renderer.render(this.scene, this.camera);
-    this.renderedThisTurn = true;
-    if (!this.turnResetScheduled) {
-      this.turnResetScheduled = true;
-      setTimeout(() => {
-        this.turnResetScheduled = false;
-        this.renderedThisTurn = false;
-      }, 0);
-    }
+    return this.renderer.domElement;
   }
 
   public handleResize(): void {

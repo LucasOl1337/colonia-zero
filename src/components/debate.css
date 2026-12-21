@@ -6,8 +6,8 @@
   display: grid;
   place-items: center;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  background: linear-gradient(135deg, #c5f2ee, #d8e4ff);
-  color: #112d3b;
+  background: radial-gradient(circle at 50% 20%, #16263b, #09111e);
+  color: #0f172a;
   font:
     15px/1.45 Inter,
     system-ui,
@@ -15,14 +15,15 @@
   overflow-wrap: anywhere;
 }
 .db-panel {
-  background: #f2f7fa;
+  background: #f4f6f8;
   width: min(100%, 850px);
   height: min(100%, 920px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border-radius: 18px;
-  box-shadow: 0 12px 68px #17435629;
+  border-radius: 16px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  box-shadow: 0 20px 72px rgba(2, 6, 23, 0.55);
 }
 .db-panel * {
   min-width: 0;
@@ -42,9 +43,10 @@
   flex: none;
 }
 .db-panel header {
-  background: linear-gradient(105deg, #0c534f, #097e77);
-  color: #fff;
+  background: linear-gradient(105deg, #0d1829, #15283d);
+  color: #f8fafc;
   justify-content: flex-start;
+  border-bottom: 1px solid rgba(45, 212, 191, 0.22);
 }
 .db-panel header small {
   color: #bff7ed;

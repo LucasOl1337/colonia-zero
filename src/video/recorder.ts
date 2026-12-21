@@ -33,7 +33,7 @@ export const VIDEO_SIZE: Record<VideoFormat, { width: number; height: number }> 
   shorts: { width: 1080, height: 1920 },
 };
 
-const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif";
+const FONT = "'Space Grotesk', Inter, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
 const ACCENT = '#0f766e';
 const ACCENT_LIGHT = '#2dd4bf';
 const BANNER_MS = 3200;
@@ -1244,13 +1244,13 @@ export function renderThumbnail(
 
   if (scene && scene.width > 0 && scene.height > 0) {
     const r = coverRect(scene.width, scene.height, w, h);
-    const zoom = 1.1; // aproxima um pouco: capa pede ação, não paisagem
+    const zoom = 1.08; // enquadramento focado na simulação real sem excesso de corte
     const sw = r.sw / zoom;
     const sh = r.sh / zoom;
     const sx = r.sx + (r.sw - sw) * 0.62;
     const sy = r.sy + (r.sh - sh) / 2;
     try {
-      ctx.filter = 'saturate(1.3) contrast(1.08)';
+      ctx.filter = 'saturate(1.02) contrast(1.06)';
       ctx.drawImage(scene, sx, sy, sw, sh, 0, 0, w, h);
     } catch {
       // cena indisponível: fica o fundo
@@ -1258,99 +1258,93 @@ export function renderThumbnail(
     ctx.filter = 'none';
   } else {
     const g = ctx.createRadialGradient(w * 0.7, h * 0.45, 0, w * 0.7, h * 0.45, w * 0.8);
-    g.addColorStop(0, '#11424a');
-    g.addColorStop(1, '#020617');
+    g.addColorStop(0, '#13263a');
+    g.addColorStop(1, '#070d18');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
   }
 
   const side = ctx.createLinearGradient(0, 0, w, 0);
-  side.addColorStop(0, 'rgba(2, 6, 23, 0.94)');
-  side.addColorStop(0.42, 'rgba(2, 6, 23, 0.66)');
-  side.addColorStop(0.78, 'rgba(2, 6, 23, 0.1)');
-  side.addColorStop(1, 'rgba(2, 6, 23, 0)');
+  side.addColorStop(0, 'rgba(7, 13, 24, 0.96)');
+  side.addColorStop(0.44, 'rgba(7, 13, 24, 0.74)');
+  side.addColorStop(0.76, 'rgba(7, 13, 24, 0.14)');
+  side.addColorStop(1, 'rgba(7, 13, 24, 0)');
   ctx.fillStyle = side;
   ctx.fillRect(0, 0, w, h);
-  const bottom = ctx.createLinearGradient(0, h * 0.6, 0, h);
-  bottom.addColorStop(0, 'rgba(2, 6, 23, 0)');
-  bottom.addColorStop(1, 'rgba(2, 6, 23, 0.85)');
+  const bottom = ctx.createLinearGradient(0, h * 0.62, 0, h);
+  bottom.addColorStop(0, 'rgba(7, 13, 24, 0)');
+  bottom.addColorStop(1, 'rgba(7, 13, 24, 0.88)');
   ctx.fillStyle = bottom;
-  ctx.fillRect(0, h * 0.6, w, h * 0.4);
+  ctx.fillRect(0, h * 0.62, w, h * 0.38);
 
-  // Selo
-  ctx.font = `900 ${22 * s}px ${FONT}`;
+  // Selo editorial discreto
+  ctx.font = `700 ${20 * s}px ${FONT}`;
   ctx.letterSpacing = `${5 * s}px`;
   ctx.fillStyle = ACCENT_LIGHT;
-  ctx.fillText('COLÔNIA ZERO', m, m + 16 * s);
+  ctx.fillText('COLÔNIA ZERO · LAB', m, m + 16 * s);
   ctx.letterSpacing = '0px';
 
-  // Gancho: o maior tamanho em que cabe inteiro (até 3 linhas)
+  // Gancho editorial limpo (sem contorno grosso de desenho infantil nem amarelo neon)
   const hook = info.hook.replace(/\s+/g, ' ').trim().toUpperCase() || 'QUEM VENCE?';
-  const maxW = w * 0.64;
+  const maxW = w * 0.58;
   const measure = (t: string) => ctx.measureText(t).width;
-  let size = 172 * s;
+  let size = 136 * s;
   let lines: string[] = [hook];
-  for (; size >= 56 * s; size -= 6 * s) {
-    ctx.font = `900 ${size}px ${FONT}`;
+  for (; size >= 52 * s; size -= 6 * s) {
+    ctx.font = `800 ${size}px ${FONT}`;
     lines = wrapText(measure, hook, maxW, 3);
     const whole = lines.join(' ') === hook && lines.every((l) => measure(l) <= maxW);
-    if (whole && lines.length * size * 0.98 <= h * 0.56) break;
+    if (whole && lines.length * size * 1.04 <= h * 0.52) break;
   }
-  ctx.font = `900 ${size}px ${FONT}`;
-  const lineH = size * 0.98;
+  ctx.font = `800 ${size}px ${FONT}`;
+  const lineH = size * 1.04;
   const blockH = lines.length * lineH;
-  let y = h * 0.53 - blockH / 2 + size * 0.82;
+  let y = h * 0.52 - blockH / 2 + size * 0.82;
 
   // Título pequeno acima do gancho
   if (info.title.trim()) {
     ctx.save();
-    ctx.font = `800 ${30 * s}px ${FONT}`;
+    ctx.font = `600 ${26 * s}px ${FONT}`;
     const t = wrapText((x) => ctx.measureText(x).width, info.title.trim(), maxW, 1)[0] ?? '';
-    ctx.shadowColor = 'rgba(0,0,0,0.8)';
+    ctx.shadowColor = 'rgba(0,0,0,0.65)';
     ctx.shadowBlur = 10 * s;
-    ctx.fillStyle = 'rgba(241, 245, 249, 0.95)';
+    ctx.fillStyle = 'rgba(203, 213, 225, 0.94)';
     ctx.fillText(t, m, y - size * 0.82 - 22 * s);
     ctx.restore();
   }
 
-  ctx.lineJoin = 'round';
-  ctx.miterLimit = 2;
   lines.forEach((line, i) => {
     ctx.save();
-    ctx.font = `900 ${size}px ${FONT}`;
-    ctx.shadowColor = 'rgba(0,0,0,0.7)';
-    ctx.shadowBlur = 24 * s;
-    ctx.shadowOffsetY = 6 * s;
-    ctx.lineWidth = Math.max(4 * s, size * 0.13);
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.92)';
-    ctx.strokeText(line, m, y);
-    ctx.shadowColor = 'transparent';
-    ctx.fillStyle = i === 0 && lines.length > 1 ? '#facc15' : '#ffffff';
+    ctx.font = `800 ${size}px ${FONT}`;
+    ctx.shadowColor = 'rgba(2, 6, 23, 0.78)';
+    ctx.shadowBlur = 22 * s;
+    ctx.shadowOffsetY = 4 * s;
+    ctx.fillStyle = i === 0 && lines.length > 1 ? '#f8fafc' : '#e2e8f0';
     ctx.fillText(line, m, y);
     ctx.restore();
     y += lineH;
   });
 
-  // Barra de destaque sob o gancho
+  // Filete arquitetônico sob o gancho
   ctx.fillStyle = info.accent || ACCENT_LIGHT;
   ctx.beginPath();
-  const barY = y - lineH + size * 0.22;
-  if (typeof ctx.roundRect === 'function') ctx.roundRect(m, barY, 180 * s, 12 * s, 6 * s);
-  else ctx.rect(m, barY, 180 * s, 12 * s);
+  const barY = y - lineH + size * 0.24;
+  if (typeof ctx.roundRect === 'function') ctx.roundRect(m, barY, 148 * s, 6 * s, 3 * s);
+  else ctx.rect(m, barY, 148 * s, 6 * s);
   ctx.fill();
 
-  // Cores dos grupos
+  // Marcadores dos grupos (sóbrios e geométricos)
   const dots = info.groups.slice(0, 7);
-  const r = 24 * s;
+  const r = 18 * s;
   dots.forEach((g, i) => {
-    const cx = m + r + i * (r * 2 + 14 * s);
-    const cy = h - m - r + 6 * s;
+    const cx = m + r + i * (r * 2 + 12 * s);
+    const cy = h - m - r + 4 * s;
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fillStyle = g.color;
     ctx.fill();
-    ctx.lineWidth = 4 * s;
-    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.5 * s;
+    ctx.strokeStyle = 'rgba(248, 250, 252, 0.85)';
     ctx.stroke();
   });
   ctx.restore();
