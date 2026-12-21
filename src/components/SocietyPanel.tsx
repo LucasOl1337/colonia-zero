@@ -24,6 +24,13 @@ const LINES: Array<{ key: LineKey; label: string; fmt: (v: number) => string }> 
   { key: 'unrest', label: 'Descontentamento', fmt: (v) => `${Math.round(v * 100)}%` },
 ];
 
+/** Cor do grupo legível sobre o painel escuro (o preto anarquista sumiria). */
+function onDark(hex: string): string {
+  const n = parseInt(hex.slice(1), 16);
+  const light = 0.3 * ((n >> 16) & 255) + 0.6 * ((n >> 8) & 255) + 0.1 * (n & 255);
+  return light < 60 ? '#a3a9bd' : hex;
+}
+
 function statusOf(m: SocietyMetrics, names: Map<string, string>): string {
   if (m.gone || m.population === 0) return 'extinta / anexada';
   const bits: string[] = [];
@@ -36,12 +43,12 @@ function statusOf(m: SocietyMetrics, names: Map<string, string>): string {
 
 /** Painel do cenário "Sociedades": evolução de um indicador por sociedade e o quadro do ano. */
 export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, collapsed, onToggleCollapse, contactYear }) => {
-  const [line, setLine] = useState<LineKey>('gdpPerCapita');
+  const [line, setLine] = useState<LineKey>('population');
+  const [details, setDetails] = useState(false);
   const latest = history[history.length - 1];
   const socs = latest?.societies ?? {};
   const names = new Map(species.map((s) => [s.id, s.name]));
   const visible = species.filter((s) => socs[s.id]);
-  const info = LINES.find((l) => l.key === line)!;
 
   const width = 312;
   const height = 96;
@@ -60,23 +67,53 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
   const lastGen = samples[samples.length - 1]?.generation ?? 0;
   const contactX = contactYear > 0 && lastGen > firstGen && contactYear <= lastGen ? ((contactYear - firstGen) / (lastGen - firstGen)) * width : null;
 
+  const ranked = [...visible].sort((a, b) => (socs[b.id]?.population ?? 0) - (socs[a.id]?.population ?? 0));
+  const most = Math.max(1, ...visible.map((sp) => socs[sp.id]?.population ?? 0));
+  const chip = (m: SocietyMetrics): { text: string; tone: string } => {
+    if (m.gone || m.population === 0) return { text: 'sumiu do mapa', tone: 'gone' };
+    if (m.atWarWith.length) return { text: 'em guerra', tone: 'war' };
+    if (m.hungerRate > 0.12) return { text: `${Math.round(m.hungerRate * 100)}% com fome`, tone: 'hunger' };
+    if (m.overlord) return { text: `paga tributo a ${names.get(m.overlord) ?? m.overlord}`, tone: 'vassal' };
+    if (m.allies.length) return { text: 'tem aliados', tone: 'ally' };
+    return { text: 'em paz', tone: 'peace' };
+  };
+
   return (
     <div className="hud-card chart-card society-panel">
-      <div className="chart-header">
-        <div className="chart-legend">
-          {visible.map((sp) => (
-            <span key={sp.id} className="legend-pill">
-              <span className="legend-dot" style={{ backgroundColor: sp.color }} />
-              <span className="legend-name">{sp.name}</span>
-              <strong className="legend-val">{info.fmt(socs[sp.id]?.[line] ?? 0)}</strong>
-            </span>
-          ))}
-        </div>
+      <div className="society-head">
+        <strong>Placar</strong>
+        {contactYear > 0 && lastGen < contactYear && <span className="society-isolated">isoladas até o ano {contactYear}</span>}
         <button type="button" className="icon-ghost-btn" onClick={onToggleCollapse} title={collapsed ? 'Expandir' : 'Minimizar'}>
           {collapsed ? '▾' : '▴'}
         </button>
       </div>
+      <ul className="society-score">
+        {ranked.map((sp) => {
+          const m = socs[sp.id];
+          const c = chip(m);
+          return (
+            <li key={sp.id} className={c.tone === 'gone' ? 'is-gone' : ''} style={{ ['--soc' as string]: onDark(sp.color) }}>
+              <span className="society-name">{sp.name}</span>
+              <strong>{m.population}</strong>
+              <span className="society-bar">
+                <i style={{ width: `${(m.population / most) * 100}%` }} />
+              </span>
+              {!collapsed && (
+                <span className="society-sub">
+                  <em className={`tone-${c.tone}`}>{c.text}</em>
+                  <small>{m.territory} terras</small>
+                </span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
       {!collapsed && (
+        <button type="button" className="society-more" onClick={() => setDetails((d) => !d)}>
+          {details ? 'Esconder dados' : 'Ver gráfico e dados'}
+        </button>
+      )}
+      {!collapsed && details && (
         <>
           <div className="society-metric-row">
             {LINES.map((l) => (
@@ -140,7 +177,7 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
               })}
             </tbody>
           </table>
-          <div className="society-premise">⚖️ Vale só para as premissas do modelo. Parâmetros na aba Grupos.</div>
+          <div className="society-premise">Vale só para as regras deste modelo.</div>
         </>
       )}
     </div>

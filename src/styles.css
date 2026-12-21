@@ -1880,3 +1880,60 @@ label {
   .society-table tr.society-status { display: none; }
   .society-metric-row { flex-wrap: nowrap; overflow-x: auto; }
 }
+
+/* Placas das sociedades no mapa vivo */
+.floating-callout.tone-society {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: rgba(10, 14, 20, 0.84);
+  color: #fff;
+  border: 0;
+  border-bottom: 4px solid;
+  border-radius: 8px;
+  padding: 4px 11px;
+  font-size: 14px;
+  font-weight: 700;
+  animation: none;
+  white-space: nowrap;
+}
+.floating-callout.tone-society small {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #ffd28a;
+}
+@media (max-width: 700px) {
+  .floating-callout.tone-society { font-size: 11.5px; padding: 3px 7px; }
+  .floating-callout.tone-society small { font-size: 10px; }
+}
+
+/* Placar das sociedades */
+.society-panel { width: 290px; background: rgba(10, 16, 24, 0.82); border-color: rgba(255, 255, 255, 0.1); color: #eef4fa; --text-muted: #9fb0c2; }
+.society-head { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.society-head strong { flex: 1; font-size: 14px; }
+.society-head .icon-ghost-btn { color: #cbd5e1; }
+.society-isolated { font-size: 11px; color: #9fb0c2; }
+.society-score { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.society-score li { display: grid; grid-template-columns: 1fr auto; column-gap: 8px; row-gap: 3px; border-left: 4px solid var(--soc); padding-left: 9px; }
+.society-score li.is-gone { opacity: 0.45; }
+.society-name { font-weight: 700; font-size: 13.5px; }
+.society-score strong { font-size: 18px; font-variant-numeric: tabular-nums; line-height: 1; }
+.society-bar { grid-column: 1 / -1; height: 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); overflow: hidden; }
+.society-bar i { display: block; height: 100%; background: var(--soc); transition: width 0.4s ease; }
+.society-sub { grid-column: 1 / -1; display: flex; justify-content: space-between; font-size: 11.5px; color: #9fb0c2; }
+.society-sub em { font-style: normal; font-weight: 600; }
+.society-sub small { font-size: 11.5px; }
+.society-sub em.tone-war { color: #ff8a80; }
+.society-sub em.tone-hunger { color: #ffd28a; }
+.society-sub em.tone-vassal { color: #c9a6ff; }
+.society-sub em.tone-ally { color: #7ef0b2; }
+.society-more { margin-top: 9px; width: 100%; background: rgba(255, 255, 255, 0.08); color: #dbe7f3; border: 0; border-radius: 8px; padding: 6px; font-size: 12px; font-weight: 600; cursor: pointer; }
+.society-panel .society-table th, .society-panel .society-premise, .society-panel .society-table tr.society-status td { color: #9fb0c2; }
+@media (max-width: 700px) {
+  .society-panel { width: auto; }
+  .society-score { flex-direction: row; gap: 8px; margin-top: 4px; }
+  .society-score li { flex: 1; min-width: 0; grid-template-columns: 1fr; }
+  .society-name { font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .society-sub small { display: none; }
+  .society-head { font-size: 12px; }
+}

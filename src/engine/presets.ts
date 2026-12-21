@@ -349,12 +349,12 @@ export function aiGroup(
 }
 
 export const PRESET_CATEGORIES: Array<{ id: PresetCategory; label: string; blurb: string }> = [
+  { id: 'sistemas', label: 'Sociedades em disputa', blurb: 'O mapa vivo: cidades, plantações, fome, comércio e guerra entre sistemas econômicos.' },
   { id: 'cooperacao', label: 'Cooperação e evolução', blurb: 'Os mundos clássicos: quem divide, quem toma e quem sobrevive.' },
   { id: 'economia', label: 'Economia', blurb: 'Trocas, riqueza e desigualdade surgindo do zero.' },
   { id: 'dominio', label: 'Domínio', blurb: 'Facções disputam território até uma controlar a ilha.' },
   { id: 'debate', label: 'Debate e argumentação', blurb: 'Escolha um tema e configure os participantes da mesa.' },
   { id: 'politica', label: 'Política e líderes', blurb: 'Regimes, eleições, golpes e plataformas de governo.' },
-  { id: 'sistemas', label: 'Sistemas econômicos', blurb: 'Capitalismo, comunismo, anarquismo e outros: produção, fome, tecnologia e guerra pelo vale.' },
   { id: 'ia', label: 'Modelos de IA', blurb: 'Codex, Claude, Gemini e Grok decidindo ao vivo.' },
   { id: 'meus', label: 'Meus cenários', blurb: 'Cenários que você montou e salvou.' },
 ];
@@ -1386,7 +1386,7 @@ export const PRESETS: PresetConfig[] = [
     recommendedGenerations: 120,
     rules: makeRules('societies', {
       foodSpots: 48,
-      maxPopulation: 300,
+      maxPopulation: 1600,
       societies: { contactYear: 0, valleyShare: 0 },
     }),
     species: [sp('capitalistas', 32), sp('comunistas', 32), sp('anarquistas', 32)],
@@ -1400,7 +1400,7 @@ export const PRESETS: PresetConfig[] = [
     recommendedGenerations: 150,
     rules: makeRules('societies', {
       foodSpots: 56,
-      maxPopulation: 340,
+      maxPopulation: 1600,
       societies: { contactYear: 40, valleyShare: 0.25 },
     }),
     species: [sp('capitalistas', 32), sp('comunistas', 32), sp('anarquistas', 32)],
@@ -1414,7 +1414,7 @@ export const PRESETS: PresetConfig[] = [
     recommendedGenerations: 150,
     rules: makeRules('societies', {
       foodSpots: 60,
-      maxPopulation: 360,
+      maxPopulation: 1600,
       societies: { contactYear: 40, valleyShare: 0.2 },
     }),
     species: [sp('capitalistas', 28), sp('comunistas', 28), sp('anarquistas', 28), sp('nordicos', 28)],
@@ -1428,7 +1428,7 @@ export const PRESETS: PresetConfig[] = [
     recommendedGenerations: 140,
     rules: makeRules('societies', {
       foodSpots: 56,
-      maxPopulation: 340,
+      maxPopulation: 1600,
       societies: { contactYear: 30, valleyShare: 0.2, allowWar: false },
     }),
     species: [sp('capitalistas', 30), sp('comunistas', 30), sp('anarquistas', 30), sp('nordicos', 30)],
@@ -1442,7 +1442,7 @@ export const PRESETS: PresetConfig[] = [
     recommendedGenerations: 140,
     rules: makeRules('societies', {
       foodSpots: 54,
-      maxPopulation: 330,
+      maxPopulation: 1600,
       societies: { contactYear: 25, valleyShare: 0.2 },
     }),
     species: [sp('feudais', 34), sp('anarquistas', 30), sp('capitalistas', 30)],
@@ -1456,7 +1456,7 @@ export const PRESETS: PresetConfig[] = [
     recommendedGenerations: 100,
     rules: makeRules('societies', {
       foodSpots: 56,
-      maxPopulation: 340,
+      maxPopulation: 1600,
       societies: { contactYear: 25, valleyShare: 0.22, termYears: 5 },
     }),
     species: [

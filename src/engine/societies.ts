@@ -12,6 +12,7 @@
  * determinístico pela semente: o motor só usa o gerador aleatório que recebe.
  */
 import type { SeededRandom } from './prng';
+import { hexMap, sectorAngle } from './hexMap';
 import type {
   AgentState,
   AiDecisionRequestItem,
@@ -253,6 +254,15 @@ const DEPRECIATION = 0.05;
 const MAX_AGE = 70;
 /** Preço mínimo da comida (em unidades de produto): abaixo disso ninguém vende. */
 const FOOD_PRICE_MIN = 0.55;
+/** Pessoas que uma parcela inteira sustenta com a tecnologia inicial (cidades densas vêm com técnica). */
+const CAPACITY_PER_PARCEL = 6;
+
+/** Quanta gente cabe na terra que a sociedade controla: solo, fertilidade e tecnologia. */
+export function carryingCapacity(parcels: Parcel[], id: string, tech: number): number {
+  let land = 0;
+  for (const p of parcels) if (p.owner === id) land += p.richness * p.soil;
+  return Math.round(CAPACITY_PER_PARCEL * land * Math.sqrt(Math.max(0, tech)));
+}
 
 const clamp = (v: number, lo: number, hi: number) => (v < lo ? lo : v > hi ? hi : v);
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
@@ -410,13 +420,6 @@ export function systemOf(sp: SpeciesConfig | undefined): EconomicSystem {
   return { ...base, ...(sp?.system ?? SYSTEM_PRESETS[0]) };
 }
 
-/** Ângulo (0–2π) do ponto i na espiral de Vogel usada pela ilha. */
-export function spotAngle(i: number): number {
-  const golden = Math.PI * (3 - Math.sqrt(5));
-  const a = (i * golden) % (Math.PI * 2);
-  return a < 0 ? a + Math.PI * 2 : a;
-}
-
 /** Quantas parcelas centrais formam o vale neutro. */
 export function valleyCount(rules: SimulationRules, spots: number): number {
   return Math.round(spots * clamp(rules.societies.valleyShare, 0, 0.5));
@@ -440,15 +443,23 @@ export class SocietyWorld {
     // Vale no centro; o resto dividido em fatias iguais (sobra vai para o vale)
     let vCount = valleyCount(host.rules, spots);
     if (k > 1) vCount += (spots - vCount) % k;
+    // Vale no miolo; o resto em fatias contíguas em volta (cada sociedade começa de um lado)
+    const { cells } = hexMap(spots);
+    const rim = cells
+      .map((c, i) => ({ i, a: sectorAngle(c) }))
+      .slice(vCount)
+      .sort((x, y) => x.a - y.a || x.i - y.i);
+    const ownerOf = new Map<number, string | null>();
+    const slice = Math.floor(rim.length / k);
+    rim.forEach((c, n) => ownerOf.set(c.i, active[Math.min(k - 1, Math.floor(n / Math.max(1, slice)))]?.id ?? null));
     const parcels: Parcel[] = [];
     for (let i = 0; i < spots; i++) {
-      if (i < vCount) {
-        parcels.push({ owner: null, richness: host.rules.societies.valleyRichness, soil: 1, home: null });
-        continue;
-      }
-      const sector = Math.min(k - 1, Math.floor((spotAngle(i) / (Math.PI * 2)) * k));
-      const owner = active[sector]?.id ?? null;
-      parcels.push({ owner, richness: 1, soil: 1, home: owner });
+      const owner = ownerOf.get(i) ?? null;
+      parcels.push(
+        owner === null
+          ? { owner: null, richness: host.rules.societies.valleyRichness, soil: 1, home: null }
+          : { owner, richness: 1, soil: 1, home: owner },
+      );
     }
     const societies: Record<string, SocietyState> = {};
     for (const sp of active) {
@@ -992,7 +1003,8 @@ export class SocietyWorld {
     for (const id of ids) {
       const terr = this.state.parcels.filter((p) => p.owner === id).length;
       const alive = prod[id].members.filter((a) => !dead.has(a.id)).length;
-      room.set(id, Math.floor((maxPop * terr) / parcelsTotal) - alive);
+      const land = carryingCapacity(this.state.parcels, id, this.state.societies[id].tech);
+      room.set(id, Math.min(land, Math.floor((maxPop * terr) / parcelsTotal)) - alive);
     }
     for (const a of host.agents) {
       if (dead.has(a.id) || a.soldier) continue;
@@ -1195,6 +1207,11 @@ export class SocietyWorld {
     return host.speciesMap.get(id)?.name ?? id;
   }
 
+  /** "Os Comunistas declaram", "o Reino Feudal declara". */
+  private verb(host: SocietyHost, id: string, singular: string, plural: string): string {
+    return /s$/i.test(this.nameOf(host, id).trim()) ? plural : singular;
+  }
+
   // -------------------------------------------------------------------------
   // Política
   // -------------------------------------------------------------------------
@@ -1300,8 +1317,8 @@ export class SocietyWorld {
     host.pushEvent(
       'war',
       defending
-        ? `${this.nameOf(host, a.id)} entra na guerra para defender um aliado contra ${this.nameOf(host, b.id)}`
-        : `${this.nameOf(host, a.id)} declara guerra a ${this.nameOf(host, b.id)}`,
+        ? `${this.nameOf(host, a.id)} ${this.verb(host, a.id, 'entra', 'entram')} na guerra para defender um aliado contra ${this.nameOf(host, b.id)}`
+        : `${this.nameOf(host, a.id)} ${this.verb(host, a.id, 'declara', 'declaram')} guerra a ${this.nameOf(host, b.id)}`,
       a.id,
     );
   }
@@ -1372,9 +1389,26 @@ export class SocietyWorld {
       if (free.length === 0) break;
       const crowd = s.metrics.population / Math.max(1, s.metrics.territory);
       if (crowd < 2 && host.rng.next() < 0.6) continue;
-      const pick = free.splice(Math.floor(host.rng.next() * free.length), 1)[0];
+      // Só ocupa o que faz fronteira com a própria terra: a fronteira avança, não salta
+      const near = this.frontier(free, s.id);
+      if (near.length === 0) continue;
+      const pick = near[Math.floor(host.rng.next() * Math.min(2, near.length))];
+      free.splice(free.indexOf(pick), 1);
       this.state.parcels[pick].owner = s.id;
     }
+  }
+
+  /** Das parcelas candidatas, as que encostam na terra de `id`, da mais próxima do seu centro à mais distante. */
+  private frontier(candidates: number[], id: string): number[] {
+    const { cells, neighbors } = hexMap(this.state.parcels.length);
+    const own = this.state.parcels.map((p, i) => (p.owner === id ? i : -1)).filter((i) => i >= 0);
+    if (own.length === 0) return [];
+    const cx = own.reduce((s, i) => s + cells[i].x, 0) / own.length;
+    const cz = own.reduce((s, i) => s + cells[i].z, 0) / own.length;
+    const d = (i: number) => Math.hypot(cells[i].x - cx, cells[i].z - cz);
+    return candidates
+      .filter((i) => neighbors[i].some((j) => this.state.parcels[j].owner === id))
+      .sort((a, b) => d(a) - d(b) || a - b);
   }
 
   private wars(host: SocietyHost, result: SocietyStepResult): void {
@@ -1420,9 +1454,11 @@ export class SocietyWorld {
         host.agents = host.agents.filter((x) => !deadL.has(x.id) && !deadW.has(x.id));
         // Território: o vencedor toma parcelas do vale primeiro, depois as de casa do outro
         const lParcels = this.state.parcels.map((p, i) => (p.owner === Ls.id ? i : -1)).filter((i) => i >= 0);
-        lParcels.sort((x, y) => (this.state.parcels[x].home === null ? 0 : 1) - (this.state.parcels[y].home === null ? 0 : 1) || x - y);
+        const front = this.frontier(lParcels, W.id);
+        const order = front.length > 0 ? front : lParcels;
+        order.sort((x, y) => (this.state.parcels[x].home === null ? 0 : 1) - (this.state.parcels[y].home === null ? 0 : 1));
         const take = pw > pl * 3 ? 2 : 1;
-        const taken = lParcels.slice(0, take);
+        const taken = order.slice(0, take);
         for (const i of taken) this.state.parcels[i].owner = W.id;
         // Saque
         const loot = Ls.treasury * 0.15;
@@ -1443,7 +1479,7 @@ export class SocietyWorld {
         if (Ls.lossStreak >= 3 && pl < pw * 0.25 && !Ls.overlord) {
           Ls.overlord = W.id;
           this.makePeace(host, Ls, W.id);
-          host.pushEvent('domination', `${this.nameOf(host, Ls.id)} se submete a ${this.nameOf(host, W.id)} e passa a pagar tributo`, W.id);
+          host.pushEvent('domination', `${this.nameOf(host, Ls.id)} ${this.verb(host, Ls.id, 'se rende', 'se rendem')} a ${this.nameOf(host, W.id)} e ${this.verb(host, Ls.id, 'passa', 'passam')} a pagar tributo`, W.id);
           continue;
         }
         // Cansaço de guerra
@@ -1456,7 +1492,7 @@ export class SocietyWorld {
       if (!s.overlord || s.gone) continue;
       const lord = this.state.societies[s.overlord];
       if (!lord || lord.gone || s.metrics.military > lord.metrics.military * 0.8) {
-        host.pushEvent('revolt', `${this.nameOf(host, s.id)} se liberta de ${lord ? this.nameOf(host, lord.id) : 'seu senhor'}`, s.id);
+        host.pushEvent('revolt', `${this.nameOf(host, s.id)} ${this.verb(host, s.id, 'se liberta', 'se libertam')} de ${lord ? this.nameOf(host, lord.id) : 'seu senhor'}`, s.id);
         s.overlord = null;
       }
     }
@@ -1482,7 +1518,7 @@ export class SocietyWorld {
     }
     loser.wars = [];
     loser.allies = [];
-    host.pushEvent('domination', `${this.nameOf(host, winner.id)} anexa ${this.nameOf(host, loser.id)}: a população passa a viver no sistema do vencedor`, winner.id);
+    host.pushEvent('domination', `${this.nameOf(host, winner.id)} ${this.verb(host, winner.id, 'anexa', 'anexam')} ${this.nameOf(host, loser.id)}: a população passa a viver no sistema do vencedor`, winner.id);
   }
 
   // -------------------------------------------------------------------------

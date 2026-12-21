@@ -129,7 +129,7 @@ const CAMERA_LABEL: Record<CameraMode, string> = {
   closeup: 'Close no encontro',
 };
 
-const FALLBACK_PRESET = PRESETS.find((p) => p.id === 'mundo-4') || PRESETS[0];
+const FALLBACK_PRESET = PRESETS.find((p) => p.id === 'sistemas-vale') || PRESETS[0];
 
 function initialConfig(): SimConfig {
   const saved = loadLastConfig();
@@ -411,6 +411,11 @@ export function App() {
     }
   };
 
+  // No mapa das sociedades a tela é do jogo: o laboratório fica a um clique
+  useEffect(() => {
+    if (rules.scenario === 'societies') setPanelOpen(false);
+  }, [rules.scenario]);
+
   // Mount Three.js World3DController once
   useEffect(() => {
     const container = stageRef.current;
@@ -432,8 +437,8 @@ export function App() {
       let lastCalloutSig = '';
       let lastCloseupSig = '';
       world.onCalloutsUpdate = (nextCallouts, nextCloseup) => {
-        const filtered = settingsRef.current.callouts ? nextCallouts : [];
-        const cSig = filtered.length === 0 ? '' : filtered.map((c) => `${c.id}:${c.x}:${c.y}`).join('|');
+        const filtered = settingsRef.current.callouts ? nextCallouts : nextCallouts.filter((c) => c.tone === 'society');
+        const cSig = filtered.length === 0 ? '' : filtered.map((c) => `${c.id}:${c.x}:${c.y}:${c.label}:${c.sub ?? ''}`).join('|');
         if (cSig !== lastCalloutSig) {
           lastCalloutSig = cSig;
           setCallouts(filtered);
@@ -1292,8 +1297,9 @@ export function App() {
 
         <div className="callouts-layer" aria-hidden="true">
           {callouts.map((c) => (
-            <div key={c.id} className={`floating-callout tone-${c.tone}`} style={{ left: `${c.x}px`, top: `${c.y}px` }}>
+            <div key={c.id} className={`floating-callout tone-${c.tone}`} style={{ left: `${c.x}px`, top: `${c.y}px`, borderBottomColor: c.color }}>
               {c.label}
+              {c.sub && <small>{c.sub}</small>}
             </div>
           ))}
         </div>

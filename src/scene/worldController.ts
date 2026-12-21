@@ -1,4 +1,6 @@
 import * as THREE from 'three';
+import { initialMapState, mapStateFromFrame } from '../engine/mapState';
+import { SocietyMapView, lightSocietyScene } from './societyMap';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DEFAULT_VOCAB } from '../engine/scenarios';
 import type {
@@ -28,6 +30,7 @@ export type CameraMode = 'overview' | 'closeup' | 'top' | 'cinema' | 'follow';
 export type GraphicsQuality = 'baixa' | 'media' | 'alta';
 
 export type CalloutTone =
+  | 'society'
   | 'error'
   | 'forgive'
   | 'fight'
@@ -64,6 +67,9 @@ export interface FloatingCallout {
   y: number;
   label: string;
   tone: CalloutTone;
+  /** Placa de sociedade no mapa vivo: cor e linha de situação. */
+  color?: string;
+  sub?: string;
 }
 
 export interface CloseupHudData {
@@ -170,6 +176,15 @@ export class World3DController {
   private selectedAgentId: number | null = null;
   private leaderAgentId: number | null = null;
 
+  /** Cenário "Sociedades": mapa vivo no lugar da ilha de bonecos. */
+  private society: SocietyMapView | null = null;
+  private societyLights: THREE.Object3D[] = [];
+  private islandLights: THREE.Object3D[] = [];
+  private islandBackground: THREE.Scene['background'] = null;
+  private islandFog: THREE.Scene['fog'] = null;
+  private insetRight = 0;
+  private insetCheck = 0;
+
   private cameraMode: CameraMode = 'overview';
   private desiredCamPos = new THREE.Vector3(0, 21.5, 31.5);
   private desiredTarget = new THREE.Vector3(0, -1.0, 0.5);
@@ -275,6 +290,9 @@ export class World3DController {
     const rim = new THREE.DirectionalLight(0x7ec4f8, 1.25);
     rim.position.set(-16, 11, -18);
     this.scene.add(rim);
+    this.islandLights = [hemi, sun, rim];
+    this.islandBackground = this.scene.background;
+    this.islandFog = this.scene.fog;
 
     this.island = createIslandDiorama(this.textures);
     this.scene.add(this.island.group);
@@ -369,6 +387,62 @@ export class World3DController {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    if (this.society) {
+      this.applyInsets();
+      if (this.cameraMode === 'overview' || this.cameraMode === 'top') this.setCameraMode(this.cameraMode);
+    }
+  }
+
+  private get onSocietyMap(): boolean {
+    return this.currentScenario === 'societies';
+  }
+
+  /** O painel lateral cobre parte da tela no desktop: desloca o enquadramento para a ilha ficar livre. */
+  private applyInsets(): void {
+    const w = Math.max(320, this.container.clientWidth);
+    const h = Math.max(240, this.container.clientHeight);
+    const panel = this.onSocietyMap ? this.container.parentElement?.querySelector<HTMLElement>('.hud-top-right') : null;
+    this.insetRight = panel && w > 900 ? panel.offsetWidth : 0;
+    if (this.insetRight > 0) this.camera.setViewOffset(w, h, this.insetRight * 0.42, 0, w, h);
+    else this.camera.clearViewOffset();
+  }
+
+  /** Distância que faz a ilha inteira caber na tela, deitada ou em pé. */
+  private societyDistance(): number {
+    const w = Math.max(320, this.container.clientWidth) - this.insetRight;
+    const h = Math.max(240, this.container.clientHeight);
+    const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
+    const r = this.society?.radius ?? 9;
+    const byWidth = (r * 1.04) / (tan * (w / h));
+    const byHeight = (r * 0.9) / tan;
+    return Math.max(byWidth, byHeight);
+  }
+
+  private setSocietyMode(on: boolean): void {
+    if (on && !this.society) {
+      this.society = new SocietyMapView();
+      this.societyLights = lightSocietyScene(this.scene, this.renderer);
+      this.scene.add(this.society.group);
+    }
+    if (this.society) {
+      this.society.group.visible = on;
+      for (const l of this.societyLights) l.visible = on;
+      if (!on) this.society.reset();
+    }
+    for (const l of this.islandLights) l.visible = !on;
+    this.island.group.visible = !on;
+    this.factory.group.visible = !on;
+    this.particleInst.visible = !on;
+    this.ringInst.visible = !on;
+    this.convictionRings.visible = !on;
+    if (on) this.leaderMarker.visible = false;
+    this.scene.background = on ? new THREE.Color('#0d2f3c') : this.islandBackground;
+    this.scene.fog = on ? null : this.islandFog;
+    this.renderer.toneMappingExposure = on ? 1.05 : 1.08;
+    this.controls.maxDistance = on ? 110 : 56;
+    this.camera.far = on ? 320 : 220;
+    this.applyInsets();
+    this.camera.updateProjectionMatrix();
   }
 
   private handleContextLost = (e: Event): void => {
@@ -435,6 +509,13 @@ export class World3DController {
         else if (mat) mat.needsUpdate = true;
       });
     }
+    for (const l of this.societyLights) if (l instanceof THREE.DirectionalLight && l.castShadow !== undefined) {
+      if (l.shadow.mapSize.x !== (q === 'alta' ? 2048 : 1024)) {
+        l.shadow.mapSize.setScalar(q === 'alta' ? 2048 : 1024);
+        l.shadow.map?.dispose();
+        l.shadow.map = null as unknown as THREE.WebGLRenderTarget;
+      }
+    }
     const size = q === 'alta' ? 2048 : 1024;
     if (shadows && this.sun.shadow.mapSize.x !== size) {
       this.sun.shadow.mapSize.set(size, size);
@@ -463,6 +544,26 @@ export class World3DController {
       this.isTransitioningCamera = false;
       return;
     }
+    if (this.onSocietyMap && this.society) {
+      const d = this.societyDistance();
+      const portrait = this.container.clientWidth < this.container.clientHeight;
+      if (mode === 'overview') {
+        this.desiredTarget.set(0, -0.6, portrait ? 0 : 0.6);
+        this.desiredCamPos.set(0, d * (portrait ? 0.86 : 0.72), d * (portrait ? 0.56 : 0.72));
+        this.isTransitioningCamera = true;
+        return;
+      }
+      if (mode === 'top') {
+        this.desiredTarget.set(0, 0, 0);
+        this.desiredCamPos.set(0, d * 1.05, d * 0.08);
+        this.isTransitioningCamera = true;
+        return;
+      }
+      if (mode === 'closeup') {
+        this.focusSocietyAction();
+        return;
+      }
+    }
     if (mode === 'overview') {
       this.desiredCamPos.set(0, 21.5, 31.5);
       this.desiredTarget.set(0, -1.0, 0.5);
@@ -478,6 +579,24 @@ export class World3DController {
       this.cinemaTime = 0;
       this.isTransitioningCamera = false;
     }
+  }
+
+  /** "Close": vai para onde está acontecendo alguma coisa (batalha, fome, levante). */
+  private focusSocietyAction(): void {
+    const view = this.society;
+    const frame = this.currentFrame;
+    if (!view) return;
+    const battle = frame?.encounters.find((e) => e.rounds[0]?.outcome === 'fight');
+    const event = frame?.events.find((e) => e.speciesId && view.capitalOf(e.speciesId));
+    const hungry = view.anchors().find((a) => (frame?.snapshot.societies?.[a.id]?.hungerRate ?? 0) > 0.12);
+    const at = battle
+      ? view.tilePosition(battle.spotIndex)
+      : event
+        ? view.capitalOf(event.speciesId!)!
+        : (view.capitalOf(hungry?.id ?? view.anchors()[0]?.id ?? '') ?? new THREE.Vector3());
+    this.desiredTarget.set(at.x, at.y + 0.3, at.z);
+    this.desiredCamPos.set(at.x, at.y + 5.4, at.z + 5.6);
+    this.isTransitioningCamera = true;
   }
 
   private focusFeaturedEncounter(): void {
@@ -510,6 +629,13 @@ export class World3DController {
     this.island.rebuildSpots(foodSpots, scenario);
     this.island.setPalaceColor(null);
     this.leaderAgentId = null;
+    const switched = Boolean(this.society?.group.visible) !== (scenario === 'societies');
+    this.setSocietyMode(scenario === 'societies');
+    // Ilha e mapa têm enquadramentos diferentes: ao trocar, volta para a visão geral
+    if (switched) {
+      this.setCameraMode('overview');
+      this.onCameraModeChange?.('overview');
+    }
   }
 
   private perimeterPosition(index: number, total: number): THREE.Vector3 {
@@ -549,6 +675,17 @@ export class World3DController {
     this.frameIsInstant = true;
     this.resolvedApplied = true;
     this.birthRingTriggered = false;
+
+    if (this.onSocietyMap) {
+      this.setSocietyMode(true);
+      this.society!.reset();
+      this.society!.setState(initialMapState(species, agents, spotOwners ?? []), { instant: true, quiet: true });
+      this.setCameraMode(this.cameraMode === 'follow' ? 'overview' : this.cameraMode);
+      this.camera.position.copy(this.desiredCamPos);
+      this.controls.target.copy(this.desiredTarget);
+      this.onCalloutsUpdate?.([], null);
+      return;
+    }
 
     const scales = this.computeWealthScales(agents);
     const sorted = [...agents].sort((a, b) => a.speciesId.localeCompare(b.speciesId));
@@ -597,6 +734,13 @@ export class World3DController {
     this.birthRingTriggered = false;
     this.frameIsInstant = instant;
     this.resolvedApplied = false;
+
+    if (this.onSocietyMap && this.society) {
+      this.resolvedApplied = true;
+      this.society.setState(mapStateFromFrame(frame, species), { instant, quiet: instant });
+      if (this.cameraMode === 'closeup') this.focusSocietyAction();
+      return;
+    }
 
     // Pre-index spot visitors ONCE per generation (instead of rebuilding Map every frame!)
     this.spotVisitorMap.clear();
@@ -1292,9 +1436,14 @@ export class World3DController {
   }
 
   private emitCalloutsIfDue(): void {
-    if (!this.onCalloutsUpdate || !this.currentFrame) return;
-    if (this.elapsed - this.lastCalloutEmit < 0.08) return;
+    if (!this.onCalloutsUpdate) return;
+    if (this.elapsed - this.lastCalloutEmit < 0.05) return;
     this.lastCalloutEmit = this.elapsed;
+    if (this.onSocietyMap) {
+      this.emitSocietyLabels();
+      return;
+    }
+    if (!this.currentFrame) return;
 
     const frame = this.currentFrame;
     const w = this.container.clientWidth;
@@ -1419,6 +1568,40 @@ export class World3DController {
     this.onCalloutsUpdate(callouts, closeup);
   }
 
+  /** Placas do mapa: quem é quem, quanta gente e o que está acontecendo. */
+  private emitSocietyLabels(): void {
+    const view = this.society;
+    if (!view || !this.onCalloutsUpdate) return;
+    if (this.elapsed - this.insetCheck > 0.5) {
+      this.insetCheck = this.elapsed;
+      const before = this.insetRight;
+      this.applyInsets();
+      if (before !== this.insetRight && this.cameraMode === 'overview') this.setCameraMode('overview');
+    }
+    const w = this.container.clientWidth;
+    const h = this.container.clientHeight;
+    const out: FloatingCallout[] = [];
+    const frame = this.currentFrame;
+    const names = new Map([...this.speciesMap.values()].map((s) => [s.id, s.name]));
+    for (const a of view.anchors()) {
+      const p = this.projectToScreen(a.position.x, a.position.y, a.position.z, w, h);
+      if (!p) continue;
+      const m = frame?.snapshot.societies?.[a.id];
+      const people = m?.population ?? view.populationOf(a.id);
+      let sub = '';
+      if (m?.atWarWith.length) sub = `em guerra com ${m.atWarWith.map((x) => names.get(x) ?? x).join(' e ')}`;
+      else if (m && m.hungerRate > 0.12) sub = `${Math.round(m.hungerRate * 100)}% passando fome`;
+      else if (m?.overlord) sub = `paga tributo a ${names.get(m.overlord) ?? m.overlord}`;
+      out.push({ id: `soc-${a.id}`, x: p.x, y: p.y, label: `${a.name} · ${people}`, sub, color: a.color, tone: 'society' });
+    }
+    for (const [i, e] of (frame?.encounters ?? []).filter((x) => x.rounds[0]?.outcome === 'fight').slice(0, 3).entries()) {
+      const at = view.tilePosition(e.spotIndex);
+      const p = this.projectToScreen(at.x, at.y + 0.9, at.z, w, h);
+      if (p) out.push({ id: `war-${frame!.generation}-${i}`, x: p.x, y: p.y, label: 'BATALHA', tone: 'fight' });
+    }
+    this.onCalloutsUpdate(out, null);
+  }
+
   private updateFollowCamera(dt: number): void {
     const id = this.followAgentId ?? this.selectedAgentId;
     const track = id !== null ? this.agentTracks.get(id) : undefined;
@@ -1448,8 +1631,9 @@ export class World3DController {
     this.cinemaTime += dt;
     this.cinemaAngle += dt * 0.085;
     const t = this.cinemaTime;
-    const radius = 30 + Math.sin(t * 0.052) * 4.5;
-    const height = 17.5 + Math.sin(t * 0.037 + 0.6) * 5 + Math.sin(t * 0.11) * 0.6;
+    const scale = this.onSocietyMap ? this.societyDistance() / 30 : 1;
+    const radius = (30 + Math.sin(t * 0.052) * 4.5) * scale * (this.onSocietyMap ? 0.8 : 1);
+    const height = (17.5 + Math.sin(t * 0.037 + 0.6) * 5 + Math.sin(t * 0.11) * 0.6) * scale;
     this.cinemaPos.set(Math.sin(this.cinemaAngle) * radius, height, Math.cos(this.cinemaAngle) * radius);
     this.cinemaTarget.set(
       Math.sin(t * 0.043) * 1.6,
@@ -1466,9 +1650,10 @@ export class World3DController {
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.elapsed += dt;
 
-    this.island.update(this.elapsed);
+    if (!this.onSocietyMap) this.island.update(this.elapsed);
 
     if (this.renderPaused) return;
+    this.society?.group.visible && this.society.update(dt);
 
     if (this.cameraMode === 'cinema') {
       this.updateCinemaCamera(dt);
@@ -1485,8 +1670,10 @@ export class World3DController {
       }
     }
 
-    this.updateTrackPoses(this.phaseProgress);
-    this.updateVfx(dt);
+    if (!this.onSocietyMap) {
+      this.updateTrackPoses(this.phaseProgress);
+      this.updateVfx(dt);
+    }
     this.emitCalloutsIfDue();
 
     this.controls.update();
@@ -1509,6 +1696,7 @@ export class World3DController {
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.clearCreatures();
+    this.society?.dispose();
     this.particleInst.geometry.dispose();
     (this.particleInst.material as THREE.Material).dispose();
     this.ringInst.geometry.dispose();
