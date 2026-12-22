@@ -51,17 +51,6 @@ function clamp01(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
 
-function computeGini(values: number[]): { gini: number; top10Share: number; median: number; max: number } {
-  const n = values.length;
-  if (n === 0) return { gini: 0, top10Share: 0, median: 0, max: 0 };
-  const sorted = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const v = values[i];
-    sorted[i] = v > 0 ? v : 0;
-  }
-  return computeGiniFromSorted(sorted);
-}
-
 let giniScratch = new Float64Array(0);
 
 function computeGiniFromAgents(agents: AgentState[]): { gini: number; top10Share: number; median: number; max: number } {

@@ -18,7 +18,6 @@ function makeMapState(year: number): MapState {
         territory: 2,
         tech: 1.5,
         hunger: 0,
-        unrest: 0,
         soldiers: 2,
         atWarWith: [],
         allies: ['b'],
@@ -34,7 +33,6 @@ function makeMapState(year: number): MapState {
         territory: 2,
         tech: 1.5,
         hunger: 0,
-        unrest: 0,
         soldiers: 2,
         atWarWith: [],
         allies: ['a'],
@@ -72,6 +70,7 @@ describe('Descarte de recursos 3D sem vazamento', () => {
     });
     vi.spyOn(THREE.InstancedMesh.prototype, 'dispose').mockImplementation(function (this: THREE.InstancedMesh) {
       disposedInsts.add(this);
+      return this;
     });
 
     // Coleta os objetos antigos antes de atualizar/reconstruir
