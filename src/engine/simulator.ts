@@ -52,11 +52,36 @@ function clamp01(v: number): number {
 }
 
 function computeGini(values: number[]): { gini: number; top10Share: number; median: number; max: number } {
-  if (values.length === 0) return { gini: 0, top10Share: 0, median: 0, max: 0 };
-  const sorted = [...values].map((v) => Math.max(0, v)).sort((a, b) => a - b);
+  const n = values.length;
+  if (n === 0) return { gini: 0, top10Share: 0, median: 0, max: 0 };
+  const sorted = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = values[i];
+    sorted[i] = v > 0 ? v : 0;
+  }
+  return computeGiniFromSorted(sorted);
+}
+
+let giniScratch = new Float64Array(0);
+
+function computeGiniFromAgents(agents: AgentState[]): { gini: number; top10Share: number; median: number; max: number } {
+  const n = agents.length;
+  if (n === 0) return { gini: 0, top10Share: 0, median: 0, max: 0 };
+  if (giniScratch.length < n) giniScratch = new Float64Array(n);
+  const sorted = giniScratch.subarray(0, n);
+  for (let i = 0; i < n; i++) {
+    const v = agents[i].wealth;
+    sorted[i] = v > 0 ? v : 0;
+  }
+  return computeGiniFromSorted(sorted);
+}
+
+function computeGiniFromSorted(sorted: Float64Array): { gini: number; top10Share: number; median: number; max: number } {
   const n = sorted.length;
-  const total = sorted.reduce((acc, v) => acc + v, 0);
-  const median = n % 2 === 1 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2;
+  sorted.sort();
+  let total = 0;
+  for (let i = 0; i < n; i++) total += sorted[i];
+  const median = n % 2 === 1 ? sorted[(n - 1) >> 1] : (sorted[(n >> 1) - 1] + sorted[n >> 1]) / 2;
   const max = sorted[n - 1];
   if (total <= 0) return { gini: 0, top10Share: 0, median, max };
 
@@ -74,72 +99,52 @@ function computeGini(values: number[]): { gini: number; top10Share: number; medi
   return { gini, top10Share, median, max };
 }
 
-function decideFixedAction(
+// Codificação sem alocação de objeto no laço quente:
+// 0 = cooperate (sem perdão), 1 = defect, 2 = cooperate (perdoou)
+function decideFixedCode(
   species: SpeciesConfig,
   myHistory: Action[],
   partnerHistory: Action[],
   rng: SeededRandom,
-): { action: Action; forgave: boolean } {
+  partnerDefected: boolean,
+): 0 | 1 | 2 {
   const round = myHistory.length;
   switch (species.behavior) {
     case 'always-cooperate':
-      return { action: 'cooperate', forgave: false };
+      return 0;
     case 'always-defect':
-      return { action: 'defect', forgave: false };
-    case 'tit-for-tat': {
-      if (round === 0) return { action: 'cooperate', forgave: false };
-      return { action: partnerHistory[round - 1], forgave: false };
-    }
+      return 1;
+    case 'tit-for-tat':
+      return round === 0 || partnerHistory[round - 1] === 'cooperate' ? 0 : 1;
     case 'generous-tft': {
-      if (round === 0) return { action: 'cooperate', forgave: false };
-      const lastPartner = partnerHistory[round - 1];
-      if (lastPartner === 'cooperate') return { action: 'cooperate', forgave: false };
-      const p = species.forgiveProb ?? 1 / 3;
-      if (rng.next() < p) {
-        return { action: 'cooperate', forgave: true };
-      }
-      return { action: 'defect', forgave: false };
+      if (round === 0) return 0;
+      if (partnerHistory[round - 1] === 'cooperate') return 0;
+      return rng.next() < (species.forgiveProb ?? 1 / 3) ? 2 : 1;
     }
     case 'pavlov': {
-      if (round === 0) return { action: 'cooperate', forgave: false };
+      if (round === 0) return 0;
       const lastMe = myHistory[round - 1];
       const lastThem = partnerHistory[round - 1];
-      // Win-Stay, Lose-Shift: mutual coop (C,C) or successful exploit (D,C) -> stay; else shift
       const won = (lastMe === 'cooperate' && lastThem === 'cooperate') || (lastMe === 'defect' && lastThem === 'cooperate');
-      return { action: won ? lastMe : lastMe === 'cooperate' ? 'defect' : 'cooperate', forgave: false };
+      const next = won ? lastMe : lastMe === 'cooperate' ? 'defect' : 'cooperate';
+      return next === 'cooperate' ? 0 : 1;
     }
-    case 'grim-trigger': {
-      if (partnerHistory.includes('defect')) {
-        return { action: 'defect', forgave: false };
-      }
-      return { action: 'cooperate', forgave: false };
-    }
-    case 'random': {
-      const p = species.cooperateProb ?? 0.5;
-      return { action: rng.next() < p ? 'cooperate' : 'defect', forgave: false };
-    }
+    case 'grim-trigger':
+      return partnerDefected ? 1 : 0;
+    case 'random':
+      return rng.next() < (species.cooperateProb ?? 0.5) ? 0 : 1;
     case 'ai-agent': {
-      // Heurística local: usada no lote, sem IA ao vivo ou quando a chamada falha
       if (round === 0) {
         const prompt = (species.aiPrompt || '').toLowerCase();
         const looksAggressive = prompt.includes('oportunista') || prompt.includes('calculista');
-        return { action: looksAggressive && rng.next() < 0.45 ? 'defect' : 'cooperate', forgave: false };
+        return looksAggressive && rng.next() < 0.45 ? 1 : 0;
       }
-      const lastPartner = partnerHistory[round - 1];
-      if (lastPartner === 'defect') {
-        const forgives = rng.next() < 0.25;
-        return { action: forgives ? 'cooperate' : 'defect', forgave: forgives };
+      if (partnerHistory[round - 1] === 'defect') {
+        return rng.next() < 0.25 ? 2 : 1;
       }
-      return { action: 'cooperate', forgave: false };
+      return 0;
     }
   }
-}
-
-function applyNoise(intended: Action, errorRate: number, rng: SeededRandom): { actual: Action; mistake: boolean } {
-  if (errorRate > 0 && intended === 'cooperate' && rng.next() < errorRate) {
-    return { actual: 'defect', mistake: true };
-  }
-  return { actual: intended, mistake: false };
 }
 
 function classifyOutcome(a: Action, b: Action): RoundOutcome {
@@ -167,6 +172,8 @@ interface PairTrack {
   spB: SpeciesConfig;
   histA: Action[];
   histB: Action[];
+  aDefected: boolean;
+  bDefected: boolean;
   rounds: RoundEvent[];
   /** Território: batalhas vencidas nas rodadas. */
   scoreA: number;
@@ -622,6 +629,8 @@ export class SimulationEngine {
       spB: this.speciesMap.get(b.speciesId)!,
       histA: [],
       histB: [],
+      aDefected: false,
+      bDefected: false,
       rounds: [],
       scoreA: 0,
       scoreB: 0,
@@ -732,57 +741,77 @@ export class SimulationEngine {
     aiResB?: AiDecisionResult,
   ): void {
     const { a, b } = pair;
-    let decA: { action: Action; forgave: boolean };
-    let decB: { action: Action; forgave: boolean };
-    let resA: { actual: Action; mistake: boolean };
-    let resB: { actual: Action; mistake: boolean };
+    let intendedA: Action = 'cooperate';
+    let forgaveA = false;
+    let actualA: Action = 'cooperate';
+    let mistakeA = false;
+    let intendedB: Action = 'cooperate';
+    let forgaveB = false;
+    let actualB: Action = 'cooperate';
+    let mistakeB = false;
 
-    if (pair.auto) {
-      decA = { action: 'cooperate', forgave: false };
-      decB = { action: 'cooperate', forgave: false };
-      resA = { actual: 'cooperate', mistake: false };
-      resB = { actual: 'cooperate', mistake: false };
-    } else {
+    if (!pair.auto) {
       // Resposta sem escolha (modelo falhou): o agente decide pela regra local
       const usableA = aiResA && hasChoice(aiResA) ? aiResA : undefined;
       const usableB = aiResB && hasChoice(aiResB) ? aiResB : undefined;
-      decA = usableA
-        ? { action: actionFromResult(usableA), forgave: false }
-        : decideFixedAction(pair.spA, pair.histA, pair.histB, this.rng);
-      if (usableA) decA.forgave = pair.histB[r - 1] === 'defect' && decA.action === 'cooperate';
-      decB = usableB
-        ? { action: actionFromResult(usableB), forgave: false }
-        : decideFixedAction(pair.spB, pair.histB, pair.histA, this.rng);
-      if (usableB) decB.forgave = pair.histA[r - 1] === 'defect' && decB.action === 'cooperate';
-      resA = applyNoise(decA.action, this.rules.errorRate, this.rng);
-      resB = applyNoise(decB.action, this.rules.errorRate, this.rng);
+      if (usableA) {
+        intendedA = actionFromResult(usableA);
+        forgaveA = pair.histB[r - 1] === 'defect' && intendedA === 'cooperate';
+      } else {
+        const codeA = decideFixedCode(pair.spA, pair.histA, pair.histB, this.rng, pair.bDefected);
+        intendedA = codeA === 1 ? 'defect' : 'cooperate';
+        forgaveA = codeA === 2;
+      }
+      if (usableB) {
+        intendedB = actionFromResult(usableB);
+        forgaveB = pair.histA[r - 1] === 'defect' && intendedB === 'cooperate';
+      } else {
+        const codeB = decideFixedCode(pair.spB, pair.histB, pair.histA, this.rng, pair.aDefected);
+        intendedB = codeB === 1 ? 'defect' : 'cooperate';
+        forgaveB = codeB === 2;
+      }
+      const err = this.rules.errorRate;
+      if (err > 0 && intendedA === 'cooperate' && this.rng.next() < err) {
+        actualA = 'defect';
+        mistakeA = true;
+      } else {
+        actualA = intendedA;
+      }
+      if (err > 0 && intendedB === 'cooperate' && this.rng.next() < err) {
+        actualB = 'defect';
+        mistakeB = true;
+      } else {
+        actualB = intendedB;
+      }
     }
 
-    pair.histA.push(resA.actual);
-    pair.histB.push(resB.actual);
-    const outcome = classifyOutcome(resA.actual, resB.actual);
+    pair.histA.push(actualA);
+    pair.histB.push(actualB);
+    if (actualA === 'defect') pair.aDefected = true;
+    if (actualB === 'defect') pair.bDefected = true;
+    const outcome = classifyOutcome(actualA, actualB);
 
-    if (resA.mistake) stats.mistakes++;
-    if (resB.mistake) stats.mistakes++;
-    if (decA.forgave) stats.forgives++;
-    if (decB.forgave) stats.forgives++;
+    if (mistakeA) stats.mistakes++;
+    if (mistakeB) stats.mistakes++;
+    if (forgaveA) stats.forgives++;
+    if (forgaveB) stats.forgives++;
     if (outcome === 'coop-coop') stats.cooperations++;
     else if (outcome === 'fight') stats.fights++;
     else stats.exploitations++;
 
-    a.lastAction = resA.actual;
-    b.lastAction = resB.actual;
-    if (resA.actual === 'cooperate') a.totalCoops++;
+    a.lastAction = actualA;
+    b.lastAction = actualB;
+    if (actualA === 'cooperate') a.totalCoops++;
     else a.totalDefects++;
-    if (resB.actual === 'cooperate') b.totalCoops++;
+    if (actualB === 'cooperate') b.totalCoops++;
     else b.totalDefects++;
-    if (resA.mistake) a.totalMistakes++;
-    if (resB.mistake) b.totalMistakes++;
-    if (decA.forgave) a.totalForgives++;
-    if (decB.forgave) b.totalForgives++;
+    if (mistakeA) a.totalMistakes++;
+    if (mistakeB) b.totalMistakes++;
+    if (forgaveA) a.totalForgives++;
+    if (forgaveB) b.totalForgives++;
 
-    if (aiResA) this.logMoveThought(pair, 'A', r, decA.action, aiResA);
-    if (aiResB) this.logMoveThought(pair, 'B', r, decB.action, aiResB);
+    if (aiResA) this.logMoveThought(pair, 'A', r, intendedA, aiResA);
+    if (aiResB) this.logMoveThought(pair, 'B', r, intendedB, aiResB);
 
     let deltas: { deltaA: number; deltaB: number } | undefined;
     switch (this.rules.scenario) {
@@ -790,8 +819,8 @@ export class SimulationEngine {
         deltas = this.applyEconomyRound(a, b, outcome, 0);
         break;
       case 'politics':
-        this.bumpCycleCount(a, resA.actual);
-        this.bumpCycleCount(b, resB.actual);
+        this.bumpCycleCount(a, actualA);
+        this.bumpCycleCount(b, actualB);
         if (outcome === 'coop-coop' && this.publicBoost > 0) {
           const extra =
             Math.max(1, Math.min(a.wealth, b.wealth) * this.rules.economy.tradeStakePct) * this.publicBoost;
@@ -812,15 +841,15 @@ export class SimulationEngine {
 
     pair.rounds.push({
       roundIndex: r,
-      intendedA: decA.action,
-      actualA: resA.actual,
-      mistakeA: resA.mistake,
-      forgaveA: decA.forgave,
+      intendedA,
+      actualA,
+      mistakeA,
+      forgaveA,
       thoughtA: aiResA?.thought,
-      intendedB: decB.action,
-      actualB: resB.actual,
-      mistakeB: resB.mistake,
-      forgaveB: decB.forgave,
+      intendedB,
+      actualB,
+      mistakeB,
+      forgaveB,
       thoughtB: aiResB?.thought,
       outcome,
       wealthDeltaA: deltas?.deltaA,
@@ -1038,6 +1067,7 @@ export class SimulationEngine {
     candidates: SpeciesConfig[],
     meanWealth: number,
     incumbentId: string | null,
+    groupSizes: Map<string, number>,
   ): string {
     const pol = this.rules.politics;
     const own = candidates.find((c) => c.id === agent.speciesId);
@@ -1047,7 +1077,7 @@ export class SimulationEngine {
     const evader = agent.totalDefects > agent.totalCoops;
     const startW = this.termStartWealth.get(agent.id);
     const betterOff = startW === undefined ? 0.5 : agent.wealth >= startW ? 1 : 0;
-    const groupSize = this.agents.filter((a) => a.speciesId === agent.speciesId).length;
+    const groupSize = groupSizes.get(agent.speciesId) ?? 0;
     const groupFactor = Math.min(4, this.agents.length / Math.max(1, groupSize));
 
     let bestId = candidates[0].id;
@@ -1097,13 +1127,15 @@ export class SimulationEngine {
       const candidates = this.livingCandidates();
       const voters = this.eligibleVoters();
       const mean = this.meanWealth();
+      const groupSizes = new Map<string, number>();
+      for (const a of this.agents) groupSizes.set(a.speciesId, (groupSizes.get(a.speciesId) ?? 0) + 1);
       const tally = new Map<string, number>();
       for (const voter of voters) {
         const aiVote = aiVotes.get(voter.id);
         const vote =
           aiVote && candidates.some((c) => c.id === aiVote)
             ? aiVote
-            : this.ruleVote(voter, candidates, mean, prev?.leaderSpeciesId ?? null);
+            : this.ruleVote(voter, candidates, mean, prev?.leaderSpeciesId ?? null, groupSizes);
         tally.set(vote, (tally.get(vote) ?? 0) + 1);
       }
       let best = -1;
@@ -1323,7 +1355,7 @@ export class SimulationEngine {
     if (!this.rules.politics.aiLeaderChoosesPolicy) return null;
     const sp = this.speciesMap.get(gov.leaderSpeciesId);
     if (!sp || sp.behavior !== 'ai-agent') return null;
-    const stats = computeGini(this.agents.map((a) => a.wealth));
+    const stats = computeGiniFromAgents(this.agents);
     const v = this.rules.vocab;
     const lines = [
       v.context,
@@ -1825,7 +1857,8 @@ export class SimulationEngine {
       }
     }
 
-    this.agents = [...nextAgents, ...bornAgents];
+    for (let i = 0; i < bornAgents.length; i++) nextAgents.push(bornAgents[i]);
+    this.agents = nextAgents;
 
     if (scenario === 'politics') {
       this.applyGovernmentCycle();
@@ -1914,11 +1947,23 @@ export class SimulationEngine {
     }
     let convictionSum = 0;
     let totalWealth = 0;
-    for (const a of this.agents) {
-      counts[a.speciesId] = (counts[a.speciesId] || 0) + 1;
-      wealthBySpecies[a.speciesId] = Number(((wealthBySpecies[a.speciesId] || 0) + a.wealth).toFixed(2));
-      convictionSum += a.conviction;
-      totalWealth += a.wealth;
+    if (this.rules.scenario === 'societies') {
+      for (const a of this.agents) {
+        counts[a.speciesId] = (counts[a.speciesId] || 0) + 1;
+        wealthBySpecies[a.speciesId] = Number(((wealthBySpecies[a.speciesId] || 0) + a.wealth).toFixed(2));
+        convictionSum += a.conviction;
+        totalWealth += a.wealth;
+      }
+    } else {
+      for (const a of this.agents) {
+        counts[a.speciesId] = (counts[a.speciesId] || 0) + 1;
+        wealthBySpecies[a.speciesId] = (wealthBySpecies[a.speciesId] || 0) + a.wealth;
+        convictionSum += a.conviction;
+        totalWealth += a.wealth;
+      }
+      for (const id of Object.keys(wealthBySpecies)) {
+        wealthBySpecies[id] = round2(wealthBySpecies[id]);
+      }
     }
     if (this.rules.scenario === 'territory' || this.rules.scenario === 'societies') {
       for (const owner of this.spotOwners) {
@@ -1926,7 +1971,7 @@ export class SimulationEngine {
       }
     }
 
-    const wealthStats = computeGini(this.agents.map((a) => a.wealth));
+    const wealthStats = computeGiniFromAgents(this.agents);
     const gov = this.government;
     let societies: Record<string, SocietyMetrics> | undefined;
     if (this.rules.scenario === 'societies' && this.societyWorld) {

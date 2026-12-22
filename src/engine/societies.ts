@@ -272,10 +272,18 @@ export function wellbeingOf(fed: number, goods: number): number {
   return 0.55 * Math.min(1, fed) + 0.45 * Math.min(1, Math.log1p(Math.max(0, goods)) / Math.log1p(12));
 }
 
-function gini(values: number[]): number {
-  const n = values.length;
+let socGiniScratch = new Float64Array(0);
+
+function giniFromIncomes(members: AgentState[]): number {
+  const n = members.length;
   if (n < 2) return 0;
-  const sorted = values.map((v) => Math.max(0, v)).sort((a, b) => a - b);
+  if (socGiniScratch.length < n) socGiniScratch = new Float64Array(n);
+  const sorted = socGiniScratch.subarray(0, n);
+  for (let i = 0; i < n; i++) {
+    const v = members[i].income ?? 0;
+    sorted[i] = v > 0 ? v : 0;
+  }
+  sorted.sort();
   let sum = 0;
   let weighted = 0;
   for (let i = 0; i < n; i++) {
@@ -284,6 +292,20 @@ function gini(values: number[]): number {
   }
   if (sum <= 0) return 0;
   return clamp((2 * weighted) / (n * sum) - (n + 1) / n, 0, 1);
+}
+
+function groupAgentsBySpecies(agents: AgentState[]): Map<string, AgentState[]> {
+  const map = new Map<string, AgentState[]>();
+  for (let i = 0; i < agents.length; i++) {
+    const a = agents[i];
+    let list = map.get(a.speciesId);
+    if (!list) {
+      list = [];
+      map.set(a.speciesId, list);
+    }
+    list.push(a);
+  }
+  return map;
 }
 
 // ---------------------------------------------------------------------------
@@ -620,7 +642,8 @@ export class SocietyWorld {
       }
     }
 
-    const membersOf = (id: string) => host.agents.filter((a) => a.speciesId === id);
+    const membersBySoc = groupAgentsBySpecies(host.agents);
+    const membersOf = (id: string) => membersBySoc.get(id) ?? [];
     const ledgers: Record<string, SocietyLedger> = {};
     const gdp: Record<string, number> = {};
     for (const id of ids) {
@@ -650,12 +673,23 @@ export class SocietyWorld {
       members: AgentState[];
       workers: AgentState[];
       soldiers: AgentState[];
-      effort: Map<number, number>;
+      effort: Float64Array;
       food: number;
       goods: number;
       soil: number;
       land: number;
       parcels: number[];
+    }
+    const parcelsBySoc = new Map<string, number[]>();
+    for (let i = 0; i < this.state.parcels.length; i++) {
+      const owner = this.state.parcels[i].owner;
+      if (!owner) continue;
+      let list = parcelsBySoc.get(owner);
+      if (!list) {
+        list = [];
+        parcelsBySoc.set(owner, list);
+      }
+      list.push(i);
     }
     const prod: Record<string, Prod> = {};
     for (const id of ids) {
@@ -663,20 +697,30 @@ export class SocietyWorld {
       const sys = this.effectiveSystem(host, soc);
       const members = membersOf(id);
       const n = members.length;
-      const parcels = this.state.parcels.map((p, i) => (p.owner === id ? i : -1)).filter((i) => i >= 0);
+      const parcels = parcelsBySoc.get(id) ?? [];
       if (n === 0) {
-        prod[id] = { sys, members, workers: [], soldiers: [], effort: new Map(), food: 0, goods: 0, soil: 1, land: 0, parcels };
+        prod[id] = { sys, members, workers: [], soldiers: [], effort: new Float64Array(0), food: 0, goods: 0, soil: 1, land: 0, parcels };
         continue;
       }
       // Exército: os mais jovens e fortes primeiro (ordem estável por id para ser determinístico)
       const nSoldiers = Math.min(n - 1, Math.round(n * sys.militarism));
-      const byStrength = [...members].sort((a, b) => (b.skill ?? 1) - (a.skill ?? 1) || a.id - b.id);
-      const soldierSet = new Set(byStrength.slice(0, nSoldiers).map((a) => a.id));
       const soldiers: AgentState[] = [];
       const workers: AgentState[] = [];
-      for (const a of members) {
-        a.soldier = soldierSet.has(a.id);
-        (a.soldier ? soldiers : workers).push(a);
+      if (nSoldiers > 0) {
+        const byStrength = [...members].sort((a, b) => (b.skill ?? 1) - (a.skill ?? 1) || a.id - b.id);
+        const soldierSet = new Set<number>();
+        for (let i = 0; i < nSoldiers; i++) soldierSet.add(byStrength[i].id);
+        for (let i = 0; i < n; i++) {
+          const a = members[i];
+          a.soldier = soldierSet.has(a.id);
+          (a.soldier ? soldiers : workers).push(a);
+        }
+      } else {
+        for (let i = 0; i < n; i++) {
+          const a = members[i];
+          a.soldier = false;
+          workers.push(a);
+        }
       }
 
       const scale = 1 / (1 + n / SCALE_REF);
@@ -687,12 +731,14 @@ export class SocietyWorld {
         0.4 * sys.solidarity * scale -
         0.12 * sys.repression -
         (soc.overlord ? 0.05 : 0);
-      const effort = new Map<number, number>();
+      const effort = new Float64Array(n);
       let L = 0;
-      for (const a of workers) {
+      for (let i = 0; i < n; i++) {
+        const a = members[i];
+        if (a.soldier) continue;
         const hunger = 0.6 + 0.4 * Math.min(1, a.fed ?? 1);
         const e = clamp(baseEffort * hunger, 0.2, 1.3);
-        effort.set(a.id, e);
+        effort[i] = e;
         L += (a.skill ?? 1) * e;
       }
 
@@ -716,8 +762,9 @@ export class SocietyWorld {
       const A = soc.tech * allocEff;
 
       // Fatia ideal de trabalho na comida: a que cobre a necessidade com uma folga
+      const landPow = Math.pow(Math.max(0, land), 0.25);
       const foodPotential = (share: number) =>
-        A * 2 * Math.pow(Math.max(0, share * L), 0.6) * Math.pow(Math.max(0, land), 0.25) * Math.pow(share * K + 1, 0.15);
+        A * 2 * Math.pow(Math.max(0, share * L), 0.6) * landPow * Math.pow(share * K + 1, 0.15);
       const target = n * NEED * 1.08 - soc.granary * 0.3;
       let ideal = 0.95;
       for (let s = 0.15; s <= 0.95; s += 0.01) {
@@ -860,41 +907,58 @@ export class SocietyWorld {
       const merit = laborInc * sys.payForWork;
       const pooled = laborInc - merit;
 
-      const gross = new Map<number, number>();
-      const totalWealth = P.members.reduce((s, a) => s + Math.max(0, a.wealth), 0);
+      const gross = new Float64Array(n);
+      let totalWealth = 0;
       let totalProd = 0;
-      for (const a of P.workers) totalProd += (a.skill ?? 1) * (P.effort.get(a.id) ?? 0);
-      for (const a of P.members) {
-        let g = pooled / n;
+      for (let i = 0; i < n; i++) {
+        const a = P.members[i];
+        if (a.wealth > 0) totalWealth += a.wealth;
+        if (!a.soldier) totalProd += (a.skill ?? 1) * P.effort[i];
+      }
+      const pooledEach = pooled / n;
+      const privateCapEach = privateCap / n;
+      for (let i = 0; i < n; i++) {
+        const a = P.members[i];
+        let g = pooledEach;
         if (totalWealth > 0) g += (privateCap * Math.max(0, a.wealth)) / totalWealth;
-        else g += privateCap / n;
-        if (!a.soldier && totalProd > 0) g += (merit * (a.skill ?? 1) * (P.effort.get(a.id) ?? 0)) / totalProd;
-        gross.set(a.id, g);
+        else g += privateCapEach;
+        if (!a.soldier && totalProd > 0) g += (merit * (a.skill ?? 1) * P.effort[i]) / totalProd;
+        gross[i] = g;
       }
       if (P.workers.length === 0 && merit > 0) {
-        for (const a of P.members) gross.set(a.id, (gross.get(a.id) ?? 0) + merit / n);
+        const meritEach = merit / n;
+        for (let i = 0; i < n; i++) gross[i] += meritEach;
       }
-      const income = new Map<number, number>();
-      for (const a of P.members) {
-        const g = gross.get(a.id) ?? 0;
+      const income = new Float64Array(n);
+      let incAfterTaxSum = 0;
+      for (let i = 0; i < n; i++) {
+        const g = gross[i];
         const tax = g * sys.taxRate;
         soc.treasury += tax;
-        income.set(a.id, g - tax);
+        const netInc = g - tax;
+        income[i] = netInc;
+        incAfterTaxSum += netInc;
       }
       const inflow = soc.treasury - treasuryStart;
 
       // Desvio da elite: os 10% mais ricos ficam com uma parte do tesouro
       const elite = Math.min(soc.treasury, Math.max(0, inflow) * sys.eliteCapture);
       if (elite > 0) {
-        const top = [...P.members].sort((a, b) => b.wealth - a.wealth || a.id - b.id).slice(0, Math.max(1, Math.ceil(n * 0.1)));
-        for (const a of top) income.set(a.id, (income.get(a.id) ?? 0) + elite / top.length);
+        const topCount = Math.max(1, Math.ceil(n * 0.1));
+        const idxByWealth = Array.from({ length: n }, (_, i) => i).sort(
+          (i, j) => P.members[j].wealth - P.members[i].wealth || P.members[i].id - P.members[j].id,
+        );
+        const eliteEach = elite / topCount;
+        for (let k = 0; k < topCount; k++) income[idxByWealth[k]] += eliteEach;
         soc.treasury -= elite;
+        incAfterTaxSum += elite;
       }
       // Soldo do exército e equipamento
-      const avgInc = [...income.values()].reduce((s, v) => s + v, 0) / n;
+      const avgInc = incAfterTaxSum / n;
       const upkeep = Math.min(soc.treasury, P.soldiers.length * avgInc * 0.9);
       if (P.soldiers.length > 0 && upkeep > 0) {
-        for (const a of P.soldiers) income.set(a.id, (income.get(a.id) ?? 0) + (upkeep * 0.75) / P.soldiers.length);
+        const soldierPay = (upkeep * 0.75) / P.soldiers.length;
+        for (let i = 0; i < n; i++) if (P.members[i].soldier) income[i] += soldierPay;
         soc.equip += upkeep * 0.25;
         L.publicInvested += upkeep * 0.25;
         soc.treasury -= upkeep;
@@ -909,15 +973,16 @@ export class SocietyWorld {
       soc.treasury -= invest;
       L.publicInvested += invest;
       const transfers = soc.treasury * sys.redistribution;
-      for (const a of P.members) income.set(a.id, (income.get(a.id) ?? 0) + transfers / n);
+      const transferEach = transfers / n;
+      for (let i = 0; i < n; i++) income[i] += transferEach;
       soc.treasury -= transfers;
       // Piso de comida: o Estado (ou a comuna) completa a renda de quem não alcança a ração
       const floor = sys.welfareFloor * NEED * FOOD_PRICE_MIN * 1.25;
-      for (const a of P.members) {
-        const inc = income.get(a.id) ?? 0;
+      for (let i = 0; i < n; i++) {
+        const inc = income[i];
         if (inc < floor && soc.treasury > 0) {
           const top = Math.min(soc.treasury, floor - inc);
-          income.set(a.id, inc + top);
+          income[i] = inc + top;
           soc.treasury -= top;
         }
       }
@@ -927,9 +992,7 @@ export class SocietyWorld {
       const available = Math.max(0, P.food + soc.granary + foodNet[id]);
       L.foodImported = Math.max(0, foodNet[id]);
       L.foodExported = Math.max(0, -foodNet[id]);
-      const { eaten, price } = this.allocateFood(P.members, income, available);
-      let ate = 0;
-      for (const a of P.members) ate += eaten.get(a.id) ?? 0;
+      const { eaten, price, totalEaten: ate } = this.allocateFood(income, available);
       L.foodEaten = ate;
       const leftover = available - ate;
       const granaryCap = n * 0.6;
@@ -941,13 +1004,17 @@ export class SocietyWorld {
       const boom = 1 + soc.leverage;
       let incomeSum = 0;
       let dispSum = 0;
-      for (const a of P.members) dispSum += Math.max(0, (income.get(a.id) ?? 0) - (eaten.get(a.id) ?? 0) * price);
+      for (let i = 0; i < n; i++) {
+        const d = income[i] - eaten[i] * price;
+        if (d > 0) dispSum += d;
+      }
       const meanDisp = dispSum / n;
-      for (const a of P.members) {
-        const inc = income.get(a.id) ?? 0;
+      for (let i = 0; i < n; i++) {
+        const a = P.members[i];
+        const inc = income[i];
         incomeSum += inc;
         a.income = r4(inc);
-        const food = eaten.get(a.id) ?? 0;
+        const food = eaten[i];
         a.fed = r4(food / NEED);
         const disposable = Math.max(0, inc - food * price);
         // Quem ganha mais poupa uma fatia maior (Keynes; Dynan, Skinner e Zeldes)
@@ -1046,19 +1113,32 @@ export class SocietyWorld {
     }
     result.died = [...dead];
     result.born = births;
-    host.agents = [...host.agents.filter((a) => !dead.has(a.id)), ...births];
-    for (const a of host.agents) if (!births.includes(a)) a.age += 1;
+    const survivors: AgentState[] = [];
+    for (let i = 0; i < host.agents.length; i++) {
+      const a = host.agents[i];
+      if (!dead.has(a.id)) {
+        a.age += 1;
+        survivors.push(a);
+      }
+    }
+    for (let i = 0; i < births.length; i++) survivors.push(births[i]);
+    host.agents = survivors;
     total = host.agents.length;
 
     // --- 6. Descontentamento e revolta ------------------------------------
+    const membersAfterDemo = groupAgentsBySpecies(host.agents);
+    const demoGini = new Map<string, number>();
     for (const id of ids) {
       const soc = this.state.societies[id];
       const P = prod[id];
-      const members = host.agents.filter((a) => a.speciesId === id);
+      const members = membersAfterDemo.get(id) ?? [];
       if (members.length === 0) continue;
       const sys = P.sys;
-      const hungerRate = members.filter((a) => (a.fed ?? 1) < 0.8).length / members.length;
-      const g = gini(members.map((a) => a.income ?? 0));
+      let hungryCount = 0;
+      for (let i = 0; i < members.length; i++) if ((members[i].fed ?? 1) < 0.8) hungryCount++;
+      const hungerRate = hungryCount / members.length;
+      const g = giniFromIncomes(members);
+      demoGini.set(id, g);
       const pressure =
         hungerRate * 1.3 +
         Math.max(0, g - 0.3) * 1.1 +
@@ -1090,19 +1170,29 @@ export class SocietyWorld {
     }
 
     // --- 7. Contato: migração, vale, guerra e diplomacia ------------------
+    const beforeContactAgents = host.agents.length;
+    const beforeContactConv = result.converted.length;
     if (this.state.contacted) {
       if (host.rules.societies.allowMigration) this.migrate(host, prod, result);
       this.settleValley(host);
       if (host.rules.societies.allowWar) this.wars(host, result);
     }
+    const membersUnchanged =
+      host.agents.length === beforeContactAgents && result.converted.length === beforeContactConv;
 
     // --- 8. Encontros para a cena: quem trabalha em cada parcela ----------
     this.layoutWorkers(host, result);
 
     // --- 9. Indicadores ---------------------------------------------------
+    const finalBySoc = membersUnchanged ? membersAfterDemo : groupAgentsBySpecies(host.agents);
+    const terrBySoc = new Map<string, number>();
+    for (let i = 0; i < this.state.parcels.length; i++) {
+      const owner = this.state.parcels[i].owner;
+      if (owner) terrBySoc.set(owner, (terrBySoc.get(owner) ?? 0) + 1);
+    }
     for (const id of Object.keys(this.state.societies)) {
       const soc = this.state.societies[id];
-      const members = host.agents.filter((a) => a.speciesId === id);
+      const members = finalBySoc.get(id) ?? [];
       const n = members.length;
       const P = prod[id];
       const m = soc.metrics;
@@ -1115,13 +1205,28 @@ export class SocietyWorld {
           other.allies = other.allies.filter((w) => w !== id);
         }
         for (const p of this.state.parcels) if (p.owner === id) p.owner = null;
+        terrBySoc.set(id, 0);
       }
       m.gone = soc.gone;
-      const soldiers = members.filter((a) => a.soldier).length;
+      let soldiers = 0;
+      let memberWealth = 0;
+      let hungry = 0;
+      let wb = 0;
+      for (let i = 0; i < n; i++) {
+        const a = members[i];
+        if (a.soldier) soldiers++;
+        memberWealth += a.wealth;
+        const fed = a.fed ?? 1;
+        if (fed < 0.8) hungry++;
+        if (P) {
+          const goods = Math.max(0, (a.income ?? 0) - (a.fed ?? 0) * NEED * FOOD_PRICE_MIN);
+          wb += wellbeingOf(a.fed ?? 0, goods);
+        }
+      }
       m.soldiers = soldiers;
       m.military = r4(this.militaryPower(soc, soldiers));
-      m.territory = this.state.parcels.filter((p) => p.owner === id).length;
-      m.capital = r4(soc.publicCapital + members.reduce((s, a) => s + a.wealth, 0));
+      m.territory = terrBySoc.get(id) ?? 0;
+      m.capital = r4(soc.publicCapital + memberWealth);
       m.tech = r4(soc.tech);
       m.unrest = r4(soc.unrest);
       m.overlord = soc.overlord;
@@ -1140,13 +1245,9 @@ export class SocietyWorld {
         const out = (gdp[id] ?? 0) + (tradeGain[id] ?? 0);
         m.gdpPerCapita = r4(out / Math.max(1, P.members.length));
         m.foodPerCapita = r4(P.food / Math.max(1, P.members.length));
-        m.hungerRate = r4(members.filter((a) => (a.fed ?? 1) < 0.8).length / n);
-        m.gini = r4(gini(members.map((a) => a.income ?? 0)));
-        let wb = 0;
-        for (const a of members) {
-          const goods = Math.max(0, (a.income ?? 0) - (a.fed ?? 0) * NEED * FOOD_PRICE_MIN);
-          wb += wellbeingOf(a.fed ?? 0, goods);
-        }
+        m.hungerRate = r4(hungry / n);
+        const cachedGini = membersUnchanged ? demoGini.get(id) : undefined;
+        m.gini = r4(cachedGini !== undefined ? cachedGini : giniFromIncomes(members));
         m.wellbeing = r4(wb / n);
         m.soil = r4(P.soil);
         m.foodLaborShare = r4(soc.foodShare);
@@ -1167,15 +1268,19 @@ export class SocietyWorld {
    * estoque (com preço mínimo de custo). Quem tem pouca renda come pouco mesmo com comida
    * sobrando (Sen); onde a renda é quase igual (plano, comuna) isso vira ração.
    */
-  private allocateFood(members: AgentState[], income: Map<number, number>, available: number): { eaten: Map<number, number>; price: number } {
-    const eaten = new Map<number, number>();
-    const n = members.length;
-    if (n === 0) return { eaten, price: FOOD_PRICE_MIN };
+  private allocateFood(income: Float64Array, available: number): { eaten: Float64Array; price: number; totalEaten: number } {
+    const n = income.length;
+    const eaten = new Float64Array(n);
+    if (n === 0) return { eaten, price: FOOD_PRICE_MIN, totalEaten: 0 };
     const cap = NEED * 1.15;
-    const inc = (a: AgentState) => Math.max(0, income.get(a.id) ?? 0);
+    const posInc = new Float64Array(n);
+    for (let i = 0; i < n; i++) posInc[i] = income[i] > 0 ? income[i] : 0;
     const demand = (p: number) => {
       let d = 0;
-      for (const a of members) d += Math.min(cap, inc(a) / p);
+      for (let i = 0; i < n; i++) {
+        const q = posInc[i] / p;
+        d += q < cap ? q : cap;
+      }
       return d;
     };
     let price = FOOD_PRICE_MIN;
@@ -1191,16 +1296,21 @@ export class SocietyWorld {
       price = hi;
     }
     let total = 0;
-    for (const a of members) {
-      const q = Math.min(cap, inc(a) / price);
-      eaten.set(a.id, q);
+    for (let i = 0; i < n; i++) {
+      const q = Math.min(cap, posInc[i] / price);
+      eaten[i] = q;
       total += q;
     }
     if (total > available && total > 0) {
       const k = available / total;
-      for (const a of members) eaten.set(a.id, (eaten.get(a.id) ?? 0) * k);
+      let scaledTotal = 0;
+      for (let i = 0; i < n; i++) {
+        eaten[i] *= k;
+        scaledTotal += eaten[i];
+      }
+      total = scaledTotal;
     }
-    return { eaten, price };
+    return { eaten, price, totalEaten: total };
   }
 
   private nameOf(host: SocietyHost, id: string): string {
@@ -1568,24 +1678,23 @@ export class SocietyWorld {
   private layoutWorkers(host: SocietyHost, result: SocietyStepResult): void {
     const used = new Set<number>();
     const busySpots = new Set<number>();
-    const alive = new Set(host.agents.map((a) => a.id));
-    result.encounters = result.encounters.filter((e) => alive.has(e.agentAId));
+    const byId = new Map<number, AgentState>();
+    for (let i = 0; i < host.agents.length; i++) byId.set(host.agents[i].id, host.agents[i]);
+    result.encounters = result.encounters.filter((e) => byId.has(e.agentAId));
     for (const e of result.encounters) {
       used.add(e.agentAId);
       if (e.agentBId !== null) used.add(e.agentBId);
       busySpots.add(e.spotIndex);
-      if (e.agentBId !== null && !alive.has(e.agentBId)) {
-        // O perdedor morreu na batalha: aparece no encontro e some na resolução
-      }
     }
-    for (const a of host.agents) {
+    for (let i = 0; i < host.agents.length; i++) {
+      const a = host.agents[i];
       a.spotIndex = -1;
       a.partnerId = null;
     }
     // Comércio: um de cada lado numa parcela do vale ou de fronteira
     const trades = (result as SocietyStepResult & { trades?: Array<[AgentState, AgentState]> }).trades ?? [];
     for (const [a, b] of trades) {
-      if (!alive.has(a.id) || !alive.has(b.id) || used.has(a.id) || used.has(b.id)) continue;
+      if (!byId.has(a.id) || !byId.has(b.id) || used.has(a.id) || used.has(b.id)) continue;
       if (a.speciesId === b.speciesId) continue;
       const spot = this.state.parcels.findIndex((p, i) => !busySpots.has(i) && (p.owner === a.speciesId || p.owner === b.speciesId) && p.home === null);
       const fallback = this.state.parcels.findIndex((p, i) => !busySpots.has(i) && p.owner === a.speciesId);
@@ -1598,25 +1707,31 @@ export class SocietyWorld {
     }
     delete (result as SocietyStepResult & { trades?: unknown }).trades;
     // Trabalho: dois por parcela
-    const bySoc = new Map<string, AgentState[]>();
-    for (const a of host.agents) {
+    const bySoc = new Map<string, { list: AgentState[]; cursor: number }>();
+    for (let i = 0; i < host.agents.length; i++) {
+      const a = host.agents[i];
       if (used.has(a.id) || a.soldier) continue;
-      const list = bySoc.get(a.speciesId) ?? [];
-      list.push(a);
-      bySoc.set(a.speciesId, list);
+      let bucket = bySoc.get(a.speciesId);
+      if (!bucket) {
+        bucket = { list: [], cursor: 0 };
+        bySoc.set(a.speciesId, bucket);
+      }
+      bucket.list.push(a);
     }
-    this.state.parcels.forEach((p, i) => {
-      if (!p.owner || busySpots.has(i)) return;
-      const list = bySoc.get(p.owner);
-      if (!list || list.length === 0) return;
-      const a = list.shift()!;
-      const b = list.shift();
+    for (let i = 0; i < this.state.parcels.length; i++) {
+      const p = this.state.parcels[i];
+      if (!p.owner || busySpots.has(i)) continue;
+      const bucket = bySoc.get(p.owner);
+      if (!bucket || bucket.cursor >= bucket.list.length) continue;
+      const a = bucket.list[bucket.cursor++];
+      const b = bucket.cursor < bucket.list.length ? bucket.list[bucket.cursor++] : undefined;
       if (b) result.encounters.push(this.pairEncounter(i, a, b));
       else result.encounters.push(this.soloEncounter(i, a));
-    });
-    for (const e of result.encounters) {
-      const a = host.agents.find((x) => x.id === e.agentAId);
-      const b = e.agentBId !== null ? host.agents.find((x) => x.id === e.agentBId) : undefined;
+    }
+    for (let i = 0; i < result.encounters.length; i++) {
+      const e = result.encounters[i];
+      const a = byId.get(e.agentAId);
+      const b = e.agentBId !== null ? byId.get(e.agentBId) : undefined;
       if (a) {
         a.spotIndex = e.spotIndex;
         a.slotInSpot = 0;
