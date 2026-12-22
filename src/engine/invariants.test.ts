@@ -78,4 +78,21 @@ describe('Invariantes do motor de simulação', () => {
     }
     expect(sawExport).toBe(true);
   });
+
+  it('injectAgents ignora quantidade negativa ou NaN sem corromper contagem de população', () => {
+    const preset = PRESETS.find((p) => p.id === 'mundo-1')!;
+    const eng = new SimulationEngine({ ...preset.rules, seed: 42 }, preset.species);
+    const spId = preset.species[0].id;
+    const before = eng.history[0].counts[spId];
+    const totalBefore = eng.history[0].totalAlive;
+
+    expect(eng.injectAgents(spId, -50)).toEqual([]);
+    expect(eng.history[0].counts[spId]).toBe(before);
+    expect(eng.history[0].counts[spId]).toBeGreaterThanOrEqual(0);
+    expect(eng.history[0].totalAlive).toBe(totalBefore);
+
+    expect(eng.injectAgents(spId, Number.NaN)).toEqual([]);
+    expect(Number.isNaN(eng.history[0].counts[spId])).toBe(false);
+    expect(eng.history[0].counts[spId]).toBe(before);
+  });
 });

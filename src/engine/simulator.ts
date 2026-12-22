@@ -420,17 +420,18 @@ export class SimulationEngine {
 
   public injectAgents(speciesId: string, count: number): AgentState[] {
     const sp = this.speciesMap.get(speciesId);
-    if (!sp) return [];
+    const n = Number.isFinite(count) ? Math.max(0, Math.floor(count)) : 0;
+    if (!sp || n === 0) return [];
     sp.enabled = true;
     const added: AgentState[] = [];
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < n; i++) {
       const a = this.createAgent(speciesId, this.generation);
       this.agents.push(a);
       added.push(a);
     }
     if (this.history.length > 0) {
       const last = this.history[this.history.length - 1];
-      last.counts[speciesId] = (last.counts[speciesId] || 0) + count;
+      last.counts[speciesId] = (last.counts[speciesId] || 0) + added.length;
       last.totalAlive = this.agents.length;
     }
     return added;
