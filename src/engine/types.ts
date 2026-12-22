@@ -76,6 +76,8 @@ export interface EconomicSystem {
   publicInvestment: number;
   /** Fração do produto gasta em pesquisa. */
   research: number;
+  /** Quanto da pesquisa vira tecnologia de uso geral (0–1). No plano, a fábrica não ganha por inovar. */
+  researchYield: number;
   /** Taxa de poupança privada (vira capital do próprio poupador). */
   investRate: number;
   /** Alavancagem do crédito: acelera o investimento na alta e traz crises. */
@@ -472,6 +474,12 @@ export interface SocietyMetrics {
   /** Política do mandato atual. */
   policy: SocietyPolicyId;
   policyTarget: string | null;
+  /** Por que o governo escolheu essa política, em uma frase curta (vazio quando foi a IA). */
+  policyWhy: string;
+  /** Ano em que o regime original caiu e o país adotou o sistema de um vizinho (nulo = segue de pé). */
+  regimeFell: number | null;
+  /** Fatia da população que viveria melhor num vizinho mas não consegue sair (0–1). */
+  trapped: number;
   /** Contadores acumulados desde o início. */
   revolts: number;
   famines: number;

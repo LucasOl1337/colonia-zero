@@ -16,7 +16,7 @@ A literatura comparada (Kornai, *The Socialist System*, 1992; Acemoglu, Johnson 
 | Incentivo | Quanto da renda do trabalho depende do que *eu* produzi? | `payForWork` (0 = cada um por necessidade, 1 = por produção) |
 | Coordenação | Quem decide o que produzir (preço, plano ou assembleia)? | `allocation`: `market`, `plan` ou `commons` |
 | Informação | Com que atraso e ruído quem decide enxerga a economia? | `planLag`, `infoNoise` |
-| Estado fiscal | Quanto é recolhido e para onde vai? | `taxRate`, `redistribution`, `welfareFloor`, `publicInvestment`, `research` |
+| Estado fiscal | Quanto é recolhido e para onde vai? | `taxRate`, `redistribution`, `welfareFloor`, `publicInvestment`, `research`, `researchYield` |
 | Hierarquia | Quem manda, e quanto a elite desvia? | `centralization`, `eliteCapture` |
 | Normas | Solidariedade, sanção social, ideologia | `solidarity`, `monitoring` |
 | Acumulação | Quanto se poupa e investe? Há crédito alavancado? | `investRate`, `credit` |
@@ -138,15 +138,31 @@ Cada **ano**:
 - Os presets foram calibrados para mostrar os mecanismos descritos na literatura, **não** para reproduzir números históricos. Mudar um parâmetro pode inverter o resultado, e isso é parte do uso: o modelo serve para perguntar "e se...".
 - Calibração de ordem de grandeza: em 150 anos a sociedade mais dinâmica multiplica a produção por pessoa por ~15–35× (a Europa Ocidental fez ~15× entre 1820 e 2000, segundo Maddison); a planificada fica em ~10×, parecido com o fator 4 da URSS em 1928–70 seguido de desaceleração (Allen).
 
-## 11. Resultado de exemplo (lote, semente-base 2026, 50 mundos × 150 anos, presets padrão)
+## 11. Correções de 22/12/2026
+
+A versão anterior fazia o comunismo ganhar a maioria das guerras por escolhas do motor, não por diferença entre os sistemas. O que mudou:
+
+| Antes | Agora | Base |
+| --- | --- | --- |
+| Em guerra, sistema mais solidário e com menos propriedade privada convocava mais gente | Convocação extra igual para todos (8% da população); só o exército permanente difere | Não há base para vantagem automática de ideologia. O exército maior em tempo de paz fica: a URSS gastava 15 a 17% do PIB em defesa, os EUA cerca de 6% (OTAN, C-M(88)67, 1989) |
+| Equipamento por soldado tinha teto baixo, então riqueza quase não virava força | Sem teto: força = soldados² × tecnologia × (1 + equipamento por soldado) | Lanchester, com qualidade ligada à economia |
+| Pesquisa do plano rendia igual à do mercado | `researchYield` 0,5 no plano central | Produtividade soviética fraca depois de 1960 (Easterly e Fischer, 1995). O valor 0,5 é escolha do modelo |
+| Emigração quase nula e nenhum regime caía | Emigração quatro vezes maior com fronteira aberta. Quem quer sair e não pode acumula revolta. Revolta com vizinho visivelmente melhor pode derrubar o regime (50%), que adota as regras desse vizinho | Cerca de um quinto da população da Alemanha Oriental saiu até 1961 (Becker, Mergele e Woessmann, 2020) |
+| Imposto não custava esforço | Esforço × (1 − imposto × pagamento por produção)^0,25 | Chetty, Guren, Manoli e Weber (2011). A elasticidade usada é uma aproximação |
+| Social-democracia com mais que o dobro da pesquisa do capitalismo | 0,9% contra 0,6% do produto | Ajuste do modelo: antes ela terminava 59% mais rica por pessoa |
+| Vencia quem tinha mais gente | Placar geral: população, terra, produção por pessoa e bem-estar, 25 pontos cada, proporcionais ao líder. Regime que cai fica com zero | Escolha do modelo |
+
+A queda de regime vale para qualquer sistema e acontece no máximo uma vez por sociedade.
+
+## 12. Resultado de exemplo (semente-base 2026, 50 mundos × 150 anos, presets padrão)
 
 | Cenário | O que apareceu |
 |---|---|
-| Três sistemas isolados | Capitalismo com maior produção por pessoa (19 ± 1) e tecnologia em 50/50 mundos; comunismo 10 e anarquismo 5. Anarquismo com menor Gini (0,04) em 50/50. Comunismo com mais poder militar e mais anos de fome (2,6 por mundo). |
-| Três disputando o vale (contato no ano 40) | Comunismo vence em território e população (39/50) graças ao exército, e sobrevive independente em 96% dos mundos; capitalismo segue com maior produção por pessoa (43/50), mas só fica independente em 38%; as comunas anarquistas são as mais conquistadas (18% independentes). |
-| Quatro sistemas, com social-democracia | Social-democracia lidera produção por pessoa (44/50) e tecnologia (48/50) e vence 38 dos 50 mundos; anarquismo fica com a menor desigualdade (44/50); o capitalismo puro, com pouco Estado e pouco exército, é o mais conquistado. |
+| Três sistemas isolados | Capitalismo na frente no placar geral em 50/50. Produção por pessoa: 15,8, contra 4,4 do anarquismo e 3,9 do comunismo. Anarquismo com menor Gini (0,04). Comunismo com 7,4 anos de fome por mundo. |
+| Três disputando o vale (contato no ano 40) | Capitalismo vence 48, comunismo 2. O regime comunista cai em 38 de 50. As comunas quase somem do mapa. |
+| Quatro sistemas, com social-democracia | Capitalismo vence 35, social-democracia 14, comunismo 1. O regime comunista cai em 34 de 50. |
 
-**Leitura honesta:** esses números saem das premissas acima. O capitalismo "puro" perde quando há guerra porque o preset dá a ele exército pequeno e pouco investimento público; a social-democracia vence porque soma o incentivo do mercado com piso de bem-estar e pesquisa pública, que no modelo não têm custo de incentivo relevante. Mude esses parâmetros e o ranking muda.
+**Leitura honesta:** os números saem das premissas acima e várias intensidades são escolha do modelo, não medida histórica. Mude os parâmetros e o ranking muda.
 
 ---
 
@@ -158,6 +174,9 @@ Cada **ano**:
 - Axelrod, R. (1984). *The Evolution of Cooperation*. Basic Books.
 - Barth, E., Moene, K. O., Willumsen, F. (2014). "The Scandinavian model — An interpretation". *Journal of Public Economics* 117, 60–72.
 - Casanova, J. (1987). "Anarchism and Revolution in the Spanish Civil War: The Case of Aragon". *European History Quarterly* 17(4).
+- Becker, S. O., Mergele, L., Woessmann, L. (2020). "The Separation and Reunification of Germany: Rethinking a Natural Experiment Interpretation of the Enduring Effects of Communism". *Journal of Economic Perspectives* 34(2).
+- Chetty, R., Guren, A., Manoli, D., Weber, A. (2011). "Are Micro and Macro Labor Supply Elasticities Consistent?". *AER* 101(3), 471–475.
+- Easterly, W., Fischer, S. (1995). "The Soviet Economic Decline". *World Bank Economic Review* 9(3), 341–371.
 - Cox, M., Arnold, G., Villamayor-Tomás, S. (2010). "A Review of Design Principles for Community-based Natural Resource Management". *Ecology and Society* 15(4): 38.
 - Dosi, G., Fagiolo, G., Roventini, A. (2010). "Schumpeter meeting Keynes: A policy-friendly model of endogenous growth and business cycles". *Journal of Economic Dynamics and Control* 34(9).
 - Epstein, J. M., Axtell, R. (1996). *Growing Artificial Societies: Social Science from the Bottom Up*. Brookings / MIT Press.

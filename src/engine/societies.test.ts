@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { PRESETS } from './presets';
 import { makeRules } from './scenarios';
 import { SimulationEngine, runBatchMonteCarlo } from './simulator';
-import { SYSTEM_PRESETS, SocietyWorld, systemPreset } from './societies';
+import { SYSTEM_PRESETS, SocietyWorld, societyScores, systemPreset } from './societies';
 import { societyBatchCsv, societyBatchHighlights } from './societyReport';
 import type { AiDecisionRequestItem, EconomicSystem, SpeciesConfig } from './types';
 
@@ -211,6 +211,60 @@ describe('Sociedades: motor de sistemas econômicos', () => {
     }
     expect(SocietyWorld.parseAiChoice({ requestId: 'x', choice: 'atacar:b', thought: '', model: '' })).toEqual({ policy: 'atacar', target: 'b' });
     expect(SocietyWorld.parseAiChoice({ requestId: 'x', choice: 'voar', thought: '', model: '' })).toBeNull();
+  });
+
+  it('guerra: com o mesmo exército permanente, nenhum sistema convoca mais gente por ideologia', () => {
+    const share: Record<string, number[]> = { cap: [], ana: [] };
+    const army = { militarism: 0.06, aggression: 0.6 };
+    for (let seed = 1; seed <= 12; seed++) {
+      const { frames } = run(15, seed, 100, [group('cap', { ...systemPreset('Capitalismo'), ...army }), group('ana', { ...systemPreset('Anarquismo'), ...army })]);
+      for (let i = 1; i < frames.length; i++) {
+        const [before, now] = [frames[i - 1].snapshot.societies!, frames[i].snapshot.societies!];
+        for (const id of ['cap', 'ana'])
+          if (before[id].atWarWith.length && now[id].atWarWith.length && now[id].population >= 80) share[id].push(now[id].soldiers / now[id].population);
+      }
+    }
+    const mean = (v: number[]) => v.reduce((s, x) => s + x, 0) / v.length;
+    expect(Math.min(share.cap.length, share.ana.length)).toBeGreaterThan(20);
+    expect(Math.abs(mean(share.ana) - mean(share.cap))).toBeLessThan(0.03);
+  });
+
+  it('fronteira fechada segura gente e acumula revolta; regime que cai adota as regras do vizinho', () => {
+    let fell = 0;
+    let left = 0;
+    let trapped = 0;
+    for (let seed = 1; seed <= 12; seed++) {
+      const { frames, eng } = run(15, seed, 120, [group('com', systemPreset('Comunismo')), group('nor', systemPreset('Social-democracia'))]);
+      const last = frames.at(-1)!.snapshot.societies!;
+      left += last.com.emigrants;
+      trapped = Math.max(trapped, ...frames.map((f) => f.snapshot.societies!.com.trapped));
+      if (last.com.regimeFell === null) continue;
+      fell++;
+      expect(last.com.regimeFell).toBeGreaterThanOrEqual(15);
+      expect(frames.some((f) => f.events.some((e) => e.kind === 'coup'))).toBe(true);
+      expect(societyScores(last).com).toBe(0);
+      // Salvar depois da queda mantém o regime novo
+      const again = SimulationEngine.fromState(JSON.parse(JSON.stringify(eng.exportState())));
+      expect(JSON.stringify(again.stepGenerationSync().snapshot.societies)).toBe(JSON.stringify(eng.stepGenerationSync().snapshot.societies));
+    }
+    expect(left).toBeGreaterThan(0);
+    expect(trapped).toBeGreaterThan(0.1);
+    expect(fell).toBeGreaterThan(0);
+  });
+
+  it('placar geral: líder nos quatro critérios soma 100 e os outros recebem a proporção', () => {
+    const { frames } = run(0, 4, 40);
+    const m = structuredClone(frames.at(-1)!.snapshot.societies!);
+    for (const id of ['cap', 'com', 'ana']) Object.assign(m[id], { population: 100, territory: 10, gdpPerCapita: 4, wellbeing: 0.8 });
+    Object.assign(m.com, { population: 50, gdpPerCapita: 2 });
+    const s = societyScores(m);
+    expect(s.cap).toBe(100);
+    expect(s.com).toBe(75);
+  });
+
+  it('governo por regras explica cada decisão', () => {
+    const { frames } = run(20, 6, 80);
+    for (const f of frames) for (const s of Object.values(f.snapshot.societies!)) if (!s.gone) expect(s.policyWhy.length).toBeGreaterThan(3);
   });
 
   it('todos os cenários de sistemas rodam a duração recomendada sem erro', () => {

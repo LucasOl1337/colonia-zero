@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { POLICY_INFO } from '../engine/societies';
+import { POLICY_INFO, societyScores } from '../engine/societies';
 import type { GenerationSnapshot, SocietyMetrics, SpeciesConfig } from '../engine/types';
 
 interface SocietyPanelProps {
@@ -34,6 +34,7 @@ function onDark(hex: string): string {
 function statusOf(m: SocietyMetrics, names: Map<string, string>): string {
   if (m.gone || m.population === 0) return 'extinta / anexada';
   const bits: string[] = [];
+  if (m.regimeFell != null) bits.push(`regime caiu no ano ${m.regimeFell}`);
   if (m.overlord) bits.push(`vassala de ${names.get(m.overlord) ?? m.overlord}`);
   if (m.atWarWith.length) bits.push(`⚔️ ${m.atWarWith.map((w) => names.get(w) ?? w).join(', ')}`);
   if (m.allies.length) bits.push(`🤝 ${m.allies.map((w) => names.get(w) ?? w).join(', ')}`);
@@ -67,11 +68,13 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
   const lastGen = samples[samples.length - 1]?.generation ?? 0;
   const contactX = contactYear > 0 && lastGen > firstGen && contactYear <= lastGen ? ((contactYear - firstGen) / (lastGen - firstGen)) * width : null;
 
-  const ranked = [...visible].sort((a, b) => (socs[b.id]?.population ?? 0) - (socs[a.id]?.population ?? 0));
-  const most = Math.max(1, ...visible.map((sp) => socs[sp.id]?.population ?? 0));
+  // Placar geral: população, terra, produção por pessoa e bem-estar, 25 pontos cada
+  const scores = societyScores(socs);
+  const ranked = [...visible].sort((a, b) => scores[b.id] - scores[a.id] || (socs[b.id]?.population ?? 0) - (socs[a.id]?.population ?? 0));
   const chip = (m: SocietyMetrics): { text: string; tone: string } => {
     if (m.gone || m.population === 0) return { text: 'sumiu do mapa', tone: 'gone' };
     if (m.atWarWith.length) return { text: 'em guerra', tone: 'war' };
+    if (m.regimeFell != null) return { text: `regime caiu no ano ${m.regimeFell}`, tone: 'vassal' };
     if (m.hungerRate > 0.12) return { text: `${Math.round(m.hungerRate * 100)}% com fome`, tone: 'hunger' };
     if (m.overlord) return { text: `paga tributo a ${names.get(m.overlord) ?? m.overlord}`, tone: 'vassal' };
     if (m.allies.length) return { text: 'tem aliados', tone: 'ally' };
@@ -81,7 +84,7 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
   return (
     <div className="hud-card chart-card society-panel">
       <div className="society-head">
-        <strong>Placar</strong>
+        <strong title="Quatro notas de 25 pontos: população, terra, produção por pessoa e bem-estar. O líder de cada uma leva 25; os outros, em proporção. Regime que cai fica com zero.">Placar geral</strong>
         {contactYear > 0 && lastGen < contactYear && <span className="society-isolated">isoladas até o ano {contactYear}</span>}
         <button type="button" className="icon-ghost-btn" onClick={onToggleCollapse} title={collapsed ? 'Expandir' : 'Minimizar'}>
           {collapsed ? '▾' : '▴'}
@@ -94,14 +97,16 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
           return (
             <li key={sp.id} className={c.tone === 'gone' ? 'is-gone' : ''} style={{ ['--soc' as string]: onDark(sp.color) }}>
               <span className="society-name">{sp.name}</span>
-              <strong>{m.population}</strong>
+              <strong>{Math.round(scores[sp.id])}</strong>
               <span className="society-bar">
-                <i style={{ width: `${(m.population / most) * 100}%` }} />
+                <i style={{ width: `${scores[sp.id]}%` }} />
               </span>
               {!collapsed && (
                 <span className="society-sub">
                   <em className={`tone-${c.tone}`}>{c.text}</em>
-                  <small>{m.territory} terras</small>
+                  <small>
+                    {m.population} pessoas · {m.territory} terras · vida {Math.round(m.wellbeing * 100)}%
+                  </small>
                 </span>
               )}
             </li>

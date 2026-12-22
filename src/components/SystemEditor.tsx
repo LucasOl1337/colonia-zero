@@ -35,6 +35,7 @@ const FIELDS: Array<{ group: string; items: Array<{ key: NumKey; label: string; 
       { key: 'welfareFloor', label: 'Piso de comida', hint: 'Ração mínima garantida (fração da necessidade).' },
       { key: 'publicInvestment', label: 'Investimento público', hint: 'Fração do tesouro que vira capital coletivo (máquinas, canais, escola).' },
       { key: 'research', label: 'Pesquisa', hint: 'Fração do produto gasta em tecnologia.', max: 0.1, step: 0.001, fmt: (n) => `${(n * 100).toFixed(1)}%` },
+      { key: 'researchYield', label: 'Rendimento da pesquisa', hint: 'Quanto da pesquisa vira tecnologia de uso geral. No plano central é baixo: a fábrica não ganha por inovar.' },
       { key: 'eliteCapture', label: 'Desvio da elite', hint: 'Fração do que entra no tesouro capturada pelos 10% mais ricos.' },
     ],
   },

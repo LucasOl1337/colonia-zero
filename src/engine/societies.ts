@@ -42,6 +42,7 @@ const base: EconomicSystem = {
   welfareFloor: 0.3,
   publicInvestment: 0.3,
   research: 0.01,
+  researchYield: 1,
   investRate: 0.15,
   credit: 0.2,
   eliteCapture: 0.05,
@@ -93,6 +94,7 @@ export const SYSTEM_PRESETS: EconomicSystem[] = [
     welfareFloor: 0.75,
     publicInvestment: 0.7,
     research: 0.02,
+    researchYield: 0.5,
     investRate: 0.05,
     credit: 0,
     eliteCapture: 0.08,
@@ -140,7 +142,7 @@ export const SYSTEM_PRESETS: EconomicSystem[] = [
     redistribution: 0.35,
     welfareFloor: 0.6,
     publicInvestment: 0.45,
-    research: 0.014,
+    research: 0.009,
     investRate: 0.17,
     credit: 0.3,
     eliteCapture: 0.02,
@@ -252,6 +254,20 @@ const SCALE_REF = 60;
 const PRESSURE_REF = 4;
 const DEPRECIATION = 0.05;
 const MAX_AGE = 70;
+/** Quanto o esforço responde ao que sobra depois do imposto. */
+const TAX_ELASTICITY = 0.25;
+/** Chance de uma revolta derrubar o regime quando o vizinho vive visivelmente melhor. */
+const REGIME_FALL_CHANCE = 0.5;
+/** Fatia extra da população convocada em guerra, igual para todos os sistemas. */
+const WAR_DRAFT = 0.08;
+/** Gasto em equipamento por soldado que dobra a força dele. */
+const EQUIP_REF = 4;
+/** Chance anual de emigrar por unidade de diferença de vida, com fronteiras abertas dos dois lados. */
+const MIGRATION_RATE = 0.2;
+/** Diferença de bem-estar a partir da qual alguém quer ir embora. */
+const MIGRATION_GAP = 0.12;
+/** Diferença de bem-estar com o vizinho a partir da qual uma revolta derruba o regime. */
+const REGIME_GAP = 0.08;
 /** Preço mínimo da comida (em unidades de produto): abaixo disso ninguém vende. */
 const FOOD_PRICE_MIN = 0.55;
 /** Pessoas que uma parcela inteira sustenta com a tecnologia inicial (cidades densas vêm com técnica). */
@@ -270,6 +286,27 @@ const r4 = (v: number) => Math.round(v * 10000) / 10000;
 /** Bem-estar (0–1): comida pesa mais; bens contam com retorno decrescente (escala log). */
 export function wellbeingOf(fed: number, goods: number): number {
   return 0.55 * Math.min(1, fed) + 0.45 * Math.min(1, Math.log1p(Math.max(0, goods)) / Math.log1p(12));
+}
+
+/** Os quatro critérios do placar geral, todos com o mesmo peso. */
+export const SCORE_CRITERIA = ['population', 'territory', 'gdpPerCapita', 'wellbeing'] as const;
+export type ScoreCriterion = (typeof SCORE_CRITERIA)[number];
+
+/**
+ * Placar geral de 0 a 100: em cada critério o líder leva 25 pontos e os outros, a proporção do que alcançaram.
+ * Sociedade que sumiu ou cujo regime original caiu fica com zero: o sistema dela não está mais de pé.
+ */
+export function societyScores(metrics: Record<string, SocietyMetrics>): Record<string, number> {
+  const ids = Object.keys(metrics);
+  const alive = (id: string) => metrics[id].population > 0 && metrics[id].regimeFell == null;
+  const out: Record<string, number> = Object.fromEntries(ids.map((id) => [id, 0]));
+  for (const c of SCORE_CRITERIA) {
+    const best = Math.max(0, ...ids.map((id) => metrics[id][c]));
+    if (best <= 0) continue;
+    for (const id of ids) if (alive(id)) out[id] += (25 * metrics[id][c]) / best;
+  }
+  for (const id of ids) out[id] = Math.round(out[id] * 10) / 10;
+  return out;
 }
 
 let socGiniScratch = new Float64Array(0);
@@ -351,6 +388,12 @@ export interface SocietyState {
   immigrants: number;
   warYears: Record<string, number>;
   gone: boolean;
+  /** Regras em vigor depois que o regime original caiu (nulo = as do grupo). */
+  regime: EconomicSystem | null;
+  regimeFell: number | null;
+  /** Fatia da população que quer sair e não consegue (fronteira fechada). */
+  trapped: number;
+  policyWhy: string;
   metrics: SocietyMetrics;
 }
 
@@ -426,6 +469,9 @@ function emptyMetrics(): SocietyMetrics {
     allies: [],
     policy: 'manter',
     policyTarget: null,
+    policyWhy: '',
+    regimeFell: null,
+    trapped: 0,
     revolts: 0,
     famines: 0,
     crises: 0,
@@ -456,6 +502,13 @@ export class SocietyWorld {
 
   constructor(state?: SocietyWorldState) {
     this.state = state ?? { parcels: [], societies: {}, contacted: false, aiAsked: {} };
+    // Partidas salvas antes destes campos existirem
+    for (const s of Object.values(this.state.societies)) {
+      s.regime ??= null;
+      s.regimeFell ??= null;
+      s.trapped ??= 0;
+      s.policyWhy ??= '';
+    }
   }
 
   /** Reparte a ilha (vale no centro, uma fatia por sociedade) e prepara cada sociedade. */
@@ -518,6 +571,10 @@ export class SocietyWorld {
         immigrants: 0,
         warYears: {},
         gone: false,
+        regime: null,
+        regimeFell: null,
+        trapped: 0,
+        policyWhy: '',
         metrics: emptyMetrics(),
       };
     }
@@ -536,12 +593,11 @@ export class SocietyWorld {
     const rng = host.rng;
     const noise = (rng.next() + rng.next()) / 2; // 0–1, concentrado no meio
     const inherited = parent?.skill ?? 1;
-    const sp = host.speciesMap.get(a.speciesId);
     const soc = this.state.societies[a.speciesId];
     // Escola e saúde públicas sobem a habilidade de quem nasce (social-democracia, Barth et al.)
     const pop = Math.max(1, soc?.metrics.population ?? 1);
     const education = soc ? clamp(soc.publicCapital / (pop * 60), 0, 0.15) : 0;
-    const sys = systemOf(sp);
+    const sys = this.systemIn(host, a.speciesId);
     a.skill = r4(clamp(0.55 + noise * 0.9 + (inherited - 1) * 0.35 + education * (0.5 + sys.welfareFloor * 0.5), 0.4, 1.7));
     a.fed = 1;
     a.income = 0;
@@ -556,8 +612,13 @@ export class SocietyWorld {
     return this.state.parcels.map((p) => p.owner);
   }
 
+  /** Regras em vigor numa sociedade: as do grupo, ou as adotadas depois que o regime caiu. */
+  private systemIn(host: SocietyHost, id: string): EconomicSystem {
+    return this.state.societies[id]?.regime ?? systemOf(host.speciesMap.get(id));
+  }
+
   private effectiveSystem(host: SocietyHost, soc: SocietyState): EconomicSystem {
-    const sys = systemOf(host.speciesMap.get(soc.id));
+    const sys = this.systemIn(host, soc.id);
     const out = { ...sys };
     switch (soc.policy) {
       case 'investir':
@@ -586,8 +647,8 @@ export class SocietyWorld {
         break;
     }
     if (soc.wars.length > 0) {
-      // Em guerra: mobilização. Quem tem mais solidariedade arma mais gente voluntária.
-      out.militarism = clamp(out.militarism + 0.05 + 0.08 * sys.solidarity + 0.04 * (1 - sys.privateProperty), 0, 0.45);
+      // Em guerra todos convocam a mesma fatia extra: nenhum sistema ganha soldado por ideologia
+      out.militarism = clamp(out.militarism + WAR_DRAFT, 0, 0.45);
     }
     return out;
   }
@@ -599,7 +660,8 @@ export class SocietyWorld {
   }
 
   private militaryPower(soc: SocietyState, soldiers: number): number {
-    const quality = soc.tech * (1 + Math.min(1, soc.equip / (soldiers * 4 + 1)));
+    // Equipamento por soldado, sem teto: economia mais rica põe mais arma na mão de cada um
+    const quality = soc.tech * (1 + soc.equip / (soldiers * EQUIP_REF + 1));
     return soldiers * soldiers * quality; // Lanchester: força cresce com o quadrado do efetivo
   }
 
@@ -634,10 +696,12 @@ export class SocietyWorld {
       const choice = aiChoices.get(id);
       if (choice) {
         this.applyPolicy(host, soc, choice.policy, choice.target, true);
+        soc.policyWhy = '';
         soc.nextPolicyYear = year + Math.max(1, rules.termYears);
       } else if (year >= soc.nextPolicyYear) {
         const rule = this.rulePolicy(host, soc);
         this.applyPolicy(host, soc, rule.policy, rule.target, false);
+        soc.policyWhy = rule.why;
         soc.nextPolicyYear = year + Math.max(1, rules.termYears);
       }
     }
@@ -731,13 +795,15 @@ export class SocietyWorld {
         0.4 * sys.solidarity * scale -
         0.12 * sys.repression -
         (soc.overlord ? 0.05 : 0);
+      // Imposto sobre o que se ganha trabalhando reduz um pouco o esforço (Chetty et al., 2011)
+      const taxDrag = Math.pow(1 - clamp(sys.taxRate * sys.payForWork, 0, 0.9), TAX_ELASTICITY);
       const effort = new Float64Array(n);
       let L = 0;
       for (let i = 0; i < n; i++) {
         const a = members[i];
         if (a.soldier) continue;
         const hunger = 0.6 + 0.4 * Math.min(1, a.fed ?? 1);
-        const e = clamp(baseEffort * hunger, 0.2, 1.3);
+        const e = clamp(baseEffort * taxDrag * hunger, 0.2, 1.3);
         effort[i] = e;
         L += (a.skill ?? 1) * e;
       }
@@ -1047,7 +1113,7 @@ export class SocietyWorld {
       // Tecnologia: pesquisa pública + inovação privada (Schumpeter), a repressão atrapalha
       const innovation =
         (0.007 * sys.privateProperty * sys.payForWork + 0.002 * sys.infoQuality) * (1 - sys.repression) * (0.5 + rng.next());
-      const g = 0.002 + (net > 0 ? (research / net) * 0.5 : 0) * (1 - 0.4 * sys.repression) + innovation;
+      const g = 0.002 + (net > 0 ? (research / net) * 0.5 * sys.researchYield : 0) * (1 - 0.4 * sys.repression) + innovation;
       soc.tech = r4(soc.tech * (1 + g));
     }
 
@@ -1144,6 +1210,8 @@ export class SocietyWorld {
         Math.max(0, g - 0.3) * 1.1 +
         sys.eliteCapture * 0.5 +
         sys.repression * 0.15 +
+        // Quem vê o vizinho viver melhor e não pode sair acumula revolta
+        soc.trapped * 0.6 +
         (soc.overlord ? 0.25 : 0) -
         0.1;
       soc.unrest = clamp(soc.unrest * 0.65 + Math.max(0, pressure) * 0.35, 0, 1);
@@ -1166,6 +1234,7 @@ export class SocietyWorld {
           soc.overlord = null;
         }
         host.pushEvent('revolt', text, id);
+        this.maybeFall(host, soc);
       }
     }
 
@@ -1234,6 +1303,9 @@ export class SocietyWorld {
       m.allies = [...soc.allies];
       m.policy = soc.policy;
       m.policyTarget = soc.policyTarget;
+      m.policyWhy = soc.policyWhy;
+      m.regimeFell = soc.regimeFell;
+      m.trapped = r4(Math.min(1, soc.trapped));
       m.revolts = soc.revolts;
       m.famines = soc.famines;
       m.crises = soc.crises;
@@ -1330,20 +1402,21 @@ export class SocietyWorld {
     return Object.values(this.state.societies).filter((o) => o.id !== soc.id && !o.gone);
   }
 
-  /** Líder de regras: o que um governo típico daquele sistema faria agora. */
-  public rulePolicy(host: SocietyHost, soc: SocietyState): { policy: SocietyPolicyId; target: string | null } {
-    const sys = systemOf(host.speciesMap.get(soc.id));
+  /** Líder de regras: o que um governo típico daquele sistema faria agora, e por quê. */
+  public rulePolicy(host: SocietyHost, soc: SocietyState): { policy: SocietyPolicyId; target: string | null; why: string } {
+    const sys = this.systemIn(host, soc.id);
     const m = soc.metrics;
     const others = this.others(soc).filter((o) => o.metrics.population > 0);
     const contacted = this.state.contacted;
     if (soc.wars.length > 0) {
       const enemy = this.state.societies[soc.wars[0]];
-      if (enemy && enemy.metrics.military > m.military * 1.2) return { policy: 'paz', target: enemy.id };
-      return { policy: 'armar', target: null };
+      if (enemy && enemy.metrics.military > m.military * 1.2) return { policy: 'paz', target: enemy.id, why: 'o inimigo está mais forte' };
+      return { policy: 'armar', target: null, why: 'está em guerra' };
     }
     if (m.hungerRate > 0.15) {
-      if (contacted && sys.tradeOpenness > 0.2) return { policy: 'comerciar', target: null };
-      return { policy: 'bem-estar', target: null };
+      const why = `${Math.round(m.hungerRate * 100)}% da população com fome`;
+      if (contacted && sys.tradeOpenness > 0.2) return { policy: 'comerciar', target: null, why };
+      return { policy: 'bem-estar', target: null, why };
     }
     if (contacted && host.rules.societies.allowWar && !soc.overlord) {
       const freeValley = this.state.parcels.some((p) => p.owner === null);
@@ -1351,22 +1424,22 @@ export class SocietyWorld {
       const targets = others.filter((o) => !soc.allies.includes(o.id) && o.overlord !== soc.id);
       if (!freeValley && landHungry && targets.length > 0 && host.rng.next() < sys.aggression) {
         const weakest = [...targets].sort((a, b) => a.metrics.military - b.metrics.military || a.id.localeCompare(b.id))[0];
-        if (m.military > weakest.metrics.military * 1.3) return { policy: 'atacar', target: weakest.id };
-        return { policy: 'armar', target: null };
+        if (m.military > weakest.metrics.military * 1.3) return { policy: 'atacar', target: weakest.id, why: 'falta terra e o vizinho está mais fraco' };
+        return { policy: 'armar', target: null, why: 'falta terra, mas o vizinho é forte demais' };
       }
       // Quem é pacífico se alia contra o agressor do momento
       const aggressor = others.find((o) => o.wars.length > 0 && o.policy === 'atacar');
       if (aggressor && sys.aggression < 0.35) {
         const victim = others.find((o) => o.id !== aggressor.id && o.wars.includes(aggressor.id) && !soc.allies.includes(o.id));
-        if (victim) return { policy: 'alianca', target: victim.id };
+        if (victim) return { policy: 'alianca', target: victim.id, why: 'um vizinho começou a atacar os outros' };
       }
       const strongest = Math.max(0, ...others.map((o) => o.metrics.military));
-      if (strongest > m.military * 2 && sys.militarism > 0.03) return { policy: 'armar', target: null };
+      if (strongest > m.military * 2 && sys.militarism > 0.03) return { policy: 'armar', target: null, why: 'um vizinho tem mais que o dobro da força' };
     }
     const bestTech = Math.max(soc.tech, ...others.map((o) => o.tech));
-    if (contacted && soc.tech < bestTech * 0.85 && sys.research > 0.004) return { policy: 'pesquisa', target: null };
-    if (sys.publicInvestment > 0.3) return { policy: 'investir', target: null };
-    return { policy: 'manter', target: null };
+    if (contacted && soc.tech < bestTech * 0.85 && sys.research > 0.004) return { policy: 'pesquisa', target: null, why: 'ficou para trás em tecnologia' };
+    if (sys.publicInvestment > 0.3) return { policy: 'investir', target: null, why: 'sem ameaça e com comida' };
+    return { policy: 'manter', target: null, why: 'nada urgente' };
   }
 
   public applyPolicy(host: SocietyHost, soc: SocietyState, policy: SocietyPolicyId, target: string | null, byAi: boolean): void {
@@ -1404,7 +1477,7 @@ export class SocietyWorld {
       return;
     }
     if (policy === 'alianca' && valid && this.state.contacted && !soc.wars.includes(tgt.id) && !soc.allies.includes(tgt.id)) {
-      const tsys = systemOf(host.speciesMap.get(tgt.id));
+      const tsys = this.systemIn(host, tgt.id);
       // Aceita quem não é agressivo ou está em guerra e precisa de ajuda
       if (tsys.aggression < 0.5 || tgt.wars.length > 0 || byAi) {
         soc.allies.push(tgt.id);
@@ -1448,21 +1521,46 @@ export class SocietyWorld {
   // Contato
   // -------------------------------------------------------------------------
 
+  /**
+   * Revolta com um vizinho visivelmente melhor derruba o regime: o país adota as regras desse vizinho.
+   * Vale para qualquer sistema e só acontece uma vez por sociedade.
+   */
+  private maybeFall(host: SocietyHost, soc: SocietyState): void {
+    if (!this.state.contacted || soc.regimeFell !== null) return;
+    const model = this.others(soc)
+      .filter((o) => o.metrics.population > 0 && o.regimeFell === null)
+      .sort((a, b) => b.metrics.wellbeing - a.metrics.wellbeing || a.id.localeCompare(b.id))[0];
+    if (!model || model.metrics.wellbeing - soc.metrics.wellbeing < REGIME_GAP) return;
+    if (host.rng.next() >= REGIME_FALL_CHANCE) return;
+    const next = this.systemIn(host, model.id);
+    soc.regime = { ...next };
+    soc.regimeFell = host.generation;
+    soc.trapped = 0;
+    // A troca de regras devolve ao povo a parte do patrimônio público que passa a ser privada
+    const members = host.agents.filter((a) => a.speciesId === soc.id);
+    const share = soc.publicCapital * next.privateProperty;
+    if (members.length > 0 && share > 0) {
+      for (const a of members) a.wealth = r4(a.wealth + share / members.length);
+      soc.publicCapital -= share;
+    }
+    host.pushEvent('coup', `${this.nameOf(host, soc.id)}: o regime cai e o país adota as regras de ${this.nameOf(host, model.id)}`, soc.id);
+  }
+
   private migrate(host: SocietyHost, _prod: Record<string, { sys: EconomicSystem }>, result: SocietyStepResult): void {
     const socs = Object.values(this.state.societies).filter((s) => !s.gone && s.metrics.population > 0);
+    for (const s of socs) s.trapped = 0;
     if (socs.length < 2) return;
     const moves: Array<{ a: AgentState; to: string; carry: number }> = [];
     for (const a of host.agents) {
       const from = this.state.societies[a.speciesId];
       if (!from || a.soldier) continue;
-      const fromSys = _prod[from.id]?.sys ?? systemOf(host.speciesMap.get(from.id));
-      if (fromSys.exitFreedom <= 0) continue;
+      const fromSys = _prod[from.id]?.sys ?? this.systemIn(host, from.id);
       const myWb = wellbeingOf(a.fed ?? 1, Math.max(0, (a.income ?? 0) - (a.fed ?? 0) * NEED * FOOD_PRICE_MIN));
       let best: SocietyState | null = null;
-      let bestGap = 0.12;
+      let bestGap = MIGRATION_GAP;
       for (const to of socs) {
         if (to.id === from.id || from.wars.includes(to.id)) continue;
-        const toSys = _prod[to.id]?.sys ?? systemOf(host.speciesMap.get(to.id));
+        const toSys = _prod[to.id]?.sys ?? this.systemIn(host, to.id);
         if (toSys.exitFreedom <= 0) continue;
         const gap = to.metrics.wellbeing - myWb;
         if (gap > bestGap) {
@@ -1471,9 +1569,11 @@ export class SocietyWorld {
         }
       }
       if (!best) continue;
-      const toSys = _prod[best.id]?.sys ?? systemOf(host.speciesMap.get(best.id));
+      from.trapped += (1 - fromSys.exitFreedom) / Math.max(1, from.metrics.population);
+      if (fromSys.exitFreedom <= 0) continue;
+      const toSys = _prod[best.id]?.sys ?? this.systemIn(host, best.id);
       // Os mais habilidosos saem primeiro (fuga de cérebros, Abramitzky)
-      const p = 0.05 * fromSys.exitFreedom * toSys.exitFreedom * (bestGap - 0.12) * 4 * (a.skill ?? 1) ** 2;
+      const p = MIGRATION_RATE * fromSys.exitFreedom * toSys.exitFreedom * (bestGap - MIGRATION_GAP) * 4 * (a.skill ?? 1) ** 2;
       if (host.rng.next() < p) moves.push({ a, to: best.id, carry: fromSys.privateProperty });
     }
     for (const { a, to, carry } of moves) {
@@ -1816,7 +1916,7 @@ export class SocietyWorld {
       if (!sp || sp.behavior !== 'ai-agent') continue;
       if (year < soc.nextPolicyYear || this.state.aiAsked[soc.id] === year) continue;
       this.state.aiAsked[soc.id] = year;
-      const sys = systemOf(sp);
+      const sys = this.systemIn(host, soc.id);
       const m = soc.metrics;
       const others = this.others(soc).filter((o) => o.metrics.population > 0);
       const pct = (v: number) => `${Math.round(v * 100)}%`;
