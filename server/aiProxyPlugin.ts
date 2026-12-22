@@ -40,23 +40,88 @@ const PARALLEL = { router: 4, agy: 3, grok: 2 } as const;
 
 const FAMILIES: Array<Exclude<AiFamily, 'outros'>> = ['codex', 'claude', 'gemini', 'grok'];
 
-function readJsonBody<T>(req: IncomingMessage): Promise<T> {
+/** Limite de tamanho do corpo JSON aceito pelo proxy local (1 MiB). */
+const MAX_BODY_BYTES = 1024 * 1024;
+
+class HttpError extends Error {
+  constructor(
+    public readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+function readJsonBody<T extends Record<string, unknown>>(req: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<T> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)));
-    req.on('end', () => {
-      try {
-        const raw = Buffer.concat(chunks).toString('utf8');
-        resolve(raw ? (JSON.parse(raw) as T) : ({} as T));
-      } catch (err) {
-        reject(err);
+    let total = 0;
+    let settled = false;
+    const fail = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    req.on('data', (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.length;
+      if (total > maxBytes) {
+        req.resume();
+        fail(new HttpError(413, 'corpo da requisição muito grande'));
+        return;
       }
+      chunks.push(buf);
     });
-    req.on('error', reject);
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({} as T);
+        return;
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        reject(new HttpError(400, 'JSON inválido'));
+        return;
+      }
+      if (!isPlainObject(parsed)) {
+        reject(new HttpError(400, 'corpo deve ser um objeto JSON'));
+        return;
+      }
+      resolve(parsed as T);
+    });
+    req.on('error', (err) => fail(err));
   });
 }
 
+function validateDecisionItems(raw: unknown): AiDecisionRequestItem[] {
+  if (raw === undefined) return [];
+  if (!Array.isArray(raw)) throw new HttpError(400, 'campo "items" deve ser uma lista');
+  for (const item of raw) {
+    if (
+      !isPlainObject(item) ||
+      typeof item.requestId !== 'string' ||
+      typeof item.situation !== 'string' ||
+      !Array.isArray(item.options) ||
+      item.options.length === 0 ||
+      !item.options.every((o) => isPlainObject(o) && typeof o.id === 'string' && typeof o.label === 'string')
+    ) {
+      throw new HttpError(400, 'item de decisão inválido');
+    }
+  }
+  return raw as unknown as AiDecisionRequestItem[];
+}
+
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
+  if (res.destroyed || res.writableEnded) return;
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(payload));
@@ -321,10 +386,10 @@ function parseBatchAnswer(rawText: string, units: Unit[]): Map<number, ParsedAns
   return answers;
 }
 
-async function runLimited<T>(tasks: Array<() => Promise<T>>, limit: number): Promise<void> {
+async function runLimited<T>(tasks: Array<() => Promise<T>>, limit: number, signal?: AbortSignal): Promise<void> {
   let next = 0;
   const worker = async () => {
-    while (next < tasks.length) {
+    while (next < tasks.length && !signal?.aborted) {
       const current = next++;
       await tasks[current]();
     }
@@ -336,6 +401,7 @@ async function decideItems(
   items: AiDecisionRequestItem[],
   catalog: Catalog,
   fallbackModel: string,
+  signal?: AbortSignal,
 ): Promise<{ results: AiDecisionResult[]; meta: AiBatchMeta }> {
   const startedAt = Date.now();
 
@@ -403,6 +469,7 @@ async function decideItems(
         continue;
       }
       tasks[channelOfModel(model)].push(async () => {
+        if (signal?.aborted) return;
         calls += 1;
         const { system, user } = buildBatchPrompt(chunk);
         let answers: Map<number, ParsedAnswer>;
@@ -414,6 +481,7 @@ async function decideItems(
             // Modelos que raciocinam gastam tokens antes do texto: o limite precisa de folga
             maxTokens: 700 + 180 * chunk.length,
             sessionKey: chunk[0].rep.speciesId,
+            signal,
           });
           answers = parseBatchAnswer(raw, chunk);
           if (answers.size === 0) {
@@ -421,6 +489,7 @@ async function decideItems(
             throw new Error('resposta fora do formato');
           }
         } catch (err) {
+          if (signal?.aborted) return;
           const reason = errorText(err);
           console.warn(`[colonia-zero] ${model} falhou em ${chunk.length} situação(ões): ${reason}`);
           for (const unit of chunk) fail(unit, reason);
@@ -457,9 +526,9 @@ async function decideItems(
   }
 
   await Promise.all([
-    runLimited(tasks.router, PARALLEL.router),
-    runLimited(tasks.agy, PARALLEL.agy),
-    runLimited(tasks.grok, PARALLEL.grok),
+    runLimited(tasks.router, PARALLEL.router, signal),
+    runLimited(tasks.agy, PARALLEL.agy, signal),
+    runLimited(tasks.grok, PARALLEL.grok, signal),
   ]);
 
   return {
@@ -468,7 +537,7 @@ async function decideItems(
   };
 }
 
-async function testModel(modelId: string, catalog: Catalog): Promise<AiTestResult> {
+async function testModel(modelId: string, catalog: Catalog, signal?: AbortSignal): Promise<AiTestResult> {
   const model = resolveModelId(modelId, catalog);
   const startedAt = Date.now();
   try {
@@ -488,6 +557,7 @@ async function testModel(modelId: string, catalog: Catalog): Promise<AiTestResul
       temperature: 0.2,
       maxTokens: 700,
       sessionKey: 'teste-de-conexao',
+      signal,
     });
     const objects = extractObjects(raw);
     const say = String(objects[0]?.say ?? '').trim() || raw.trim().slice(0, 120);
@@ -503,7 +573,7 @@ async function testModel(modelId: string, catalog: Catalog): Promise<AiTestResul
 
 const NARRATE_TIMEOUT_MS = 90_000;
 
-async function narrateRun(body: NarrationRequest, catalog: Catalog): Promise<NarrationResult> {
+async function narrateRun(body: NarrationRequest, catalog: Catalog, signal?: AbortSignal): Promise<NarrationResult> {
   const startedAt = Date.now();
   const requested = body.model || catalog.familyDefaults.claude || AI_FAMILY_DEFAULT_MODEL.claude;
   const model = resolveModelId(requested, catalog);
@@ -513,6 +583,8 @@ async function narrateRun(body: NarrationRequest, catalog: Catalog): Promise<Nar
   }
   const style = isNarrationStyle(body.style) ? body.style : 'documentario';
   const { system, user, spg } = buildNarrationPrompt(run, style, Number(body.secondsPerGeneration));
+  const timeoutAc = new AbortController();
+  const combinedSignal = signal ? AbortSignal.any([signal, timeoutAc.signal]) : timeoutAc.signal;
   let timer: NodeJS.Timeout | undefined;
   try {
     const raw = await Promise.race([
@@ -524,9 +596,13 @@ async function narrateRun(body: NarrationRequest, catalog: Catalog): Promise<Nar
         sessionKey: 'roteiro-narrado',
         timeoutMs: NARRATE_TIMEOUT_MS,
         noThinking: true,
+        signal: combinedSignal,
       }),
       new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error('tempo esgotado (90 s)')), NARRATE_TIMEOUT_MS + 2000);
+        timer = setTimeout(() => {
+          timeoutAc.abort();
+          reject(new Error('tempo esgotado (90 s)'));
+        }, NARRATE_TIMEOUT_MS + 2000);
       }),
     ]);
     try {
@@ -564,6 +640,11 @@ function attachMiddleware(middlewares: Middlewares) {
     }
     const query = new URL(url, 'http://localhost').searchParams;
 
+    const reqAc = new AbortController();
+    res.once('close', () => {
+      if (!res.writableFinished) reqAc.abort();
+    });
+
     try {
       if (url.startsWith('/api/ai/status') && req.method === 'GET') {
         const catalog = await loadCatalog(query.get('router') || undefined, true);
@@ -573,34 +654,41 @@ function attachMiddleware(middlewares: Middlewares) {
 
       if (url.startsWith('/api/ai/decide') && req.method === 'POST') {
         const body = await readJsonBody<{
-          items?: AiDecisionRequestItem[];
+          items?: unknown;
           defaultModel?: string;
           router?: string;
         }>(req);
-        const items = Array.isArray(body.items) ? body.items : [];
+        const items = validateDecisionItems(body.items);
         if (items.length === 0) {
           sendJson(res, 200, { results: [], meta: { situations: 0, unique: 0, calls: 0, failed: 0, cached: 0, ms: 0 } });
           return;
         }
-        const catalog = await loadCatalog(body.router, false);
-        sendJson(res, 200, await decideItems(items, catalog, body.defaultModel || catalog.defaultModel));
+        const catalog = await loadCatalog(typeof body.router === 'string' ? body.router : undefined, false);
+        const fallback = typeof body.defaultModel === 'string' && body.defaultModel ? body.defaultModel : catalog.defaultModel;
+        sendJson(res, 200, await decideItems(items, catalog, fallback, reqAc.signal));
         return;
       }
 
       if (url.startsWith('/api/ai/narrate') && req.method === 'POST') {
-        const body = await readJsonBody<NarrationRequest>(req);
-        const catalog = await loadCatalog(body.router, false);
-        sendJson(res, 200, await narrateRun(body, catalog));
+        const body = await readJsonBody<NarrationRequest & Record<string, unknown>>(req);
+        const catalog = await loadCatalog(typeof body.router === 'string' ? body.router : undefined, false);
+        sendJson(res, 200, await narrateRun(body, catalog, reqAc.signal));
         return;
       }
 
       if (url.startsWith('/api/ai/test') && req.method === 'POST') {
         const body = await readJsonBody<{ model?: string; router?: string }>(req);
-        const catalog = await loadCatalog(body.router, false);
-        sendJson(res, 200, await testModel(body.model || catalog.defaultModel, catalog));
+        const catalog = await loadCatalog(typeof body.router === 'string' ? body.router : undefined, false);
+        const model = typeof body.model === 'string' && body.model ? body.model : catalog.defaultModel;
+        sendJson(res, 200, await testModel(model, catalog, reqAc.signal));
         return;
       }
     } catch (err) {
+      if (reqAc.signal.aborted) return;
+      if (err instanceof HttpError) {
+        sendJson(res, err.status, { error: err.message });
+        return;
+      }
       sendJson(res, 500, { error: errorText(err) });
       return;
     }
