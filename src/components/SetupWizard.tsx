@@ -59,6 +59,8 @@ import { RulesTab } from './RulesTab';
 import { DebateRoom } from './DebateRoom';
 import { SpeciesTab, behaviorLabels, modelsOrFallback, pickFamilyModel } from './SpeciesTab';
 import './setup.css';
+import islandVideo from '../assets/ilha.mp4';
+import islandPoster from '../assets/ilha.jpg';
 
 export interface SetupWizardProps {
   initial: SimConfig;
@@ -398,8 +400,27 @@ export function SetupWizard(props: SetupWizardProps): JSX.Element {
     );
   };
 
+  const featured = PRESETS.find((p) => p.id === 'sistemas-vale');
+
   const stepScenario = (
     <div className="cz-step">
+      {featured && (
+        <section className="cz-hero">
+          <video src={islandVideo} poster={islandPoster} autoPlay muted loop playsInline aria-hidden="true" />
+          <div className="cz-hero-text">
+            <h3>{featured.name}</h3>
+            <p>Cada sociedade planta, negocia e guerreia do seu jeito. Mude uma regra e veja quem cresce.</p>
+            <div className="cz-hero-actions">
+              <button type="button" className="cz-start" onClick={() => onStart(cloneConfig(configFromPreset(featured, draft.ai)))}>
+                <Play size={15} /> Jogar agora
+              </button>
+              <button type="button" className="cz-hero-alt" onClick={() => { loadPreset(featured); setStep(2); }}>
+                Ajustar regras
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
       <section className="cz-section">
         <div className="cz-section-head">
           <div>

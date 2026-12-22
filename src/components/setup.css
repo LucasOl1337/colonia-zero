@@ -515,6 +515,60 @@
   line-height: 1.35;
 }
 
+.cz-hero {
+  position: relative;
+  flex: 0 0 auto;
+  height: clamp(230px, 36vh, 340px);
+  overflow: hidden;
+  border-radius: 14px;
+  background: #16384a;
+}
+
+.cz-hero video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cz-hero-text {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 44px 18px 14px;
+  background: linear-gradient(to top, rgba(4, 18, 28, 0.92), rgba(4, 18, 28, 0.7) 55%, transparent);
+  color: #ffffff;
+}
+
+.cz-hero-text h3 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.cz-hero-text p {
+  margin: 4px 0 10px;
+  font-size: 13px;
+  line-height: 1.4;
+  max-width: 46ch;
+}
+
+.cz-hero-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.cz-hero-alt {
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  border-radius: 10px;
+  padding: 0 14px;
+  min-height: 38px;
+  background: rgba(4, 18, 28, 0.35);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+}
+
 .cz-section-head {
   display: flex;
   align-items: flex-start;
