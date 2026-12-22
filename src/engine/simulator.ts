@@ -302,6 +302,9 @@ export class SimulationEngine {
   }
 
   public reset(): GenerationSnapshot {
+    if (this.rules.seed !== undefined) {
+      this.rng = new SeededRandom(this.rules.seed);
+    }
     this.generation = 0;
     this.nextAgentId = 1;
     this.agents = [];
@@ -317,6 +320,8 @@ export class SimulationEngine {
     this.genConverted = [];
     this.genEvents = [];
     this.genAiThoughts = [];
+    this.pendingSocietyThoughts = [];
+    this.lastSocietyLedger = {};
     this.dominanceAnnounced = null;
 
     for (const sp of this.speciesList) {
