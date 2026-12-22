@@ -43,24 +43,6 @@ export type CalloutTone =
   | 'alliance'
   | WorldEventKind;
 
-export const CALLOUT_TONES: readonly CalloutTone[] = [
-  'error',
-  'forgive',
-  'fight',
-  'thought',
-  'coop',
-  'conquest',
-  'assimilated',
-  'converted',
-  'plunder',
-  'alliance',
-  'election',
-  'coup',
-  'domination',
-  'consensus',
-  'policy',
-];
-
 export interface FloatingCallout {
   id: string;
   x: number;
@@ -198,7 +180,6 @@ export class World3DController {
   private followPos = new THREE.Vector3();
   private followEntering = 0;
   private sun!: THREE.DirectionalLight;
-  private quality: GraphicsQuality = 'alta';
   private renderPaused = false;
 
   private raycaster = new THREE.Raycaster();
@@ -489,12 +470,7 @@ export class World3DController {
     this.followAgentId = agentId;
   }
 
-  public getFollowAgent(): number | null {
-    return this.followAgentId;
-  }
-
   public setQuality(q: GraphicsQuality): void {
-    this.quality = q;
     const dpr = window.devicePixelRatio || 1;
     this.renderer.setPixelRatio(
       q === 'baixa' ? Math.min(dpr, 0.85) : q === 'media' ? Math.min(dpr, 1.25) : Math.min(dpr, 2),
@@ -524,10 +500,6 @@ export class World3DController {
     }
     this.island.setDetailLevel(q);
     this.handleResize();
-  }
-
-  public getQuality(): GraphicsQuality {
-    return this.quality;
   }
 
   public setRenderPaused(paused: boolean): void {

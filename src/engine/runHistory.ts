@@ -749,12 +749,6 @@ export function youtubePackage(
   return { title, description: parts.join('\n'), chapters, tags: capped };
 }
 
-/** Texto único para colar no YouTube (título, descrição com capítulos e tags). */
-export function youtubePackageText(rec: RunRecord, secondsPerGeneration?: number): string {
-  const p = youtubePackage(rec, secondsPerGeneration);
-  return `TÍTULO\n${p.title}\n\nDESCRIÇÃO\n${p.description}\n\nTAGS\n${p.tags.join(', ')}\n`;
-}
-
 // ---------------------------------------------------------------------------
 // Digest para o roteiro com IA
 // ---------------------------------------------------------------------------
