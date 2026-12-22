@@ -106,4 +106,58 @@ describe('Mesa de argumentação', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('retorna 409 ao cancelar um turno em andamento e não marca o modelo como falho', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mesa-cancel-'));
+    const origin = 'https://mesa.test';
+    const handle = debateApi(
+      { origin, digest: createHash('sha256').update('teste').digest('hex'), quotaFile: join(dir, 'quota') },
+      { id: 'hostinger', name: 'Teste', baseUrl: '', apiKey: '' },
+    );
+    const server = createServer((req, res) => {
+      void handle(req, res, () => res.writeHead(404).end());
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const address = server.address();
+    if (!address || typeof address === 'string') throw Error();
+    vi.spyOn(channels, 'fetchRouterModels').mockResolvedValue(MODELS.map((m) => m.id));
+
+    let resolveStarted!: () => void;
+    const started = new Promise<void>((r) => {
+      resolveStarted = r;
+    });
+    vi.spyOn(channels, 'askRouter').mockImplementation((_router, _model, opts) => {
+      resolveStarted();
+      return new Promise<string>((_resolve, reject) => {
+        opts.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')));
+      });
+    });
+
+    let cookie = '';
+    const request = (action: string, body?: object) =>
+      fetch(`http://127.0.0.1:${address.port}/api/debate/${action}`, {
+        method: body ? 'POST' : 'GET',
+        headers: { 'Content-Type': 'application/json', origin, cookie },
+        body: JSON.stringify(body),
+      });
+    try {
+      const login = await request('login', { password: 'teste' });
+      cookie = login.headers.get('set-cookie')!.split(';')[0];
+      await request('status');
+      const { roomId } = await (await request('start', table)).json();
+
+      const turnPromise = request('turn', { roomId, index: 0 });
+      await started;
+      const cancelResp = await request('cancel', { roomId });
+      expect(cancelResp.status).toBe(200);
+      const turnResp = await turnPromise;
+      expect(turnResp.status).toBe(409);
+
+      const st = await (await request('status')).json();
+      expect(st.failed).toEqual([]);
+    } finally {
+      server.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

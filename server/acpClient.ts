@@ -14,6 +14,7 @@ interface Pending {
   resolve: (value: unknown) => void;
   reject: (err: Error) => void;
   timer: NodeJS.Timeout;
+  cleanup: () => void;
 }
 
 interface RpcMessage {
@@ -90,12 +91,15 @@ export class AcpProcess {
   }
 
   /** Manda um prompt de texto e devolve a resposta completa do agente. */
-  public async prompt(sessionId: string, text: string, timeoutMs: number): Promise<string> {
+  public async prompt(sessionId: string, text: string, timeoutMs: number, signal?: AbortSignal): Promise<string> {
+    if (signal?.aborted) throw new Error('chamada ACP cancelada');
     await this.start();
+    if (signal?.aborted) throw new Error('chamada ACP cancelada');
     this.textBySession.set(sessionId, '');
     try {
-      await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, timeoutMs);
+      await this.request('session/prompt', { sessionId, prompt: [{ type: 'text', text }] }, timeoutMs, signal);
     } catch (err) {
+      this.textBySession.delete(sessionId);
       this.notify('session/cancel', { sessionId });
       throw err;
     }
@@ -151,7 +155,7 @@ export class AcpProcess {
 
   private failAll(err: Error): void {
     for (const [, p] of this.pending) {
-      clearTimeout(p.timer);
+      p.cleanup();
       p.reject(err);
     }
     this.pending.clear();
@@ -171,18 +175,42 @@ export class AcpProcess {
     }
   }
 
-  private request(method: string, params: Record<string, unknown>, timeoutMs: number): Promise<unknown> {
+  private request(
+    method: string,
+    params: Record<string, unknown>,
+    timeoutMs: number,
+    signal?: AbortSignal,
+  ): Promise<unknown> {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new Error(`chamada ACP cancelada (${method})`));
+        return;
+      }
       const id = this.nextId++;
-      const timer = setTimeout(() => {
+      const onAbort = () => {
+        const p = this.pending.get(id);
+        if (!p) return;
         this.pending.delete(id);
+        p.cleanup();
+        reject(new Error(`chamada ACP cancelada (${method})`));
+      };
+      const timer = setTimeout(() => {
+        const p = this.pending.get(id);
+        if (!p) return;
+        this.pending.delete(id);
+        p.cleanup();
         reject(new Error(`ACP sem resposta em ${Math.round(timeoutMs / 1000)}s (${method})`));
       }, timeoutMs);
-      this.pending.set(id, { resolve, reject, timer });
+      const cleanup = () => {
+        clearTimeout(timer);
+        signal?.removeEventListener('abort', onAbort);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      this.pending.set(id, { resolve, reject, timer, cleanup });
       try {
         this.write({ id, method, params });
       } catch (err) {
-        clearTimeout(timer);
+        cleanup();
         this.pending.delete(id);
         reject(err instanceof Error ? err : new Error(String(err)));
       }
@@ -213,7 +241,7 @@ export class AcpProcess {
       const p = this.pending.get(msg.id);
       if (!p) return;
       this.pending.delete(msg.id);
-      clearTimeout(p.timer);
+      p.cleanup();
       if (msg.error) p.reject(new Error(msg.error.message || `erro ACP ${msg.error.code ?? ''}`));
       else p.resolve(msg.result);
       return;

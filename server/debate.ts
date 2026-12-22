@@ -268,10 +268,9 @@ export function debateApi(
         failed.delete(model);
         send(200, game);
       } catch {
-        if (!controller.signal.aborted) {
-          failed.add(model);
-          verified.delete(model);
-        }
+        if (controller.signal.aborted) return fail(409, 'Cancelado.');
+        failed.add(model);
+        verified.delete(model);
         fail(503, 'Sem resposta válida deste modelo em 35 s. Tente novamente ou troque a mesa.');
       } finally {
         active--;

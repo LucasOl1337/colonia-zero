@@ -294,6 +294,7 @@ class AgyChannel {
   }
 
   private async askOnce(key: string, model: string, opts: AskOptions, mayRetry: boolean): Promise<string> {
+    if (opts.signal?.aborted) throw new Error('chamada cancelada');
     this.touch();
     const proc = this.ensureProcess();
     try {
@@ -304,7 +305,7 @@ class AgyChannel {
         this.sessions.set(key, session);
       }
       session.uses += 1;
-      const text = await proc.prompt(session.id, `${opts.system}\n\n${opts.user}`, opts.timeoutMs ?? 60_000);
+      const text = await proc.prompt(session.id, `${opts.system}\n\n${opts.user}`, opts.timeoutMs ?? 60_000, opts.signal);
       if (!text.trim()) throw new Error('o modelo devolveu resposta vazia');
       this.error = '';
       this.checked = true;
