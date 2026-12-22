@@ -794,9 +794,9 @@ export class SocietyWorld {
           const gain = 0.05 * open * (1 + 3 * diff) * Math.min(gdp[a.id], gdp[b.id]);
           tradeGain[a.id] += gain;
           tradeGain[b.id] += gain;
-          // Comida: quem sobra vende a quem falta
-          const surA = pa.food + a.granary - pa.members.length * NEED;
-          const surB = pb.food + b.granary - pb.members.length * NEED;
+          // Comida: quem sobra vende a quem falta (considerando o já negociado no ano)
+          const surA = pa.food + a.granary + foodNet[a.id] - pa.members.length * NEED;
+          const surB = pb.food + b.granary + foodNet[b.id] - pb.members.length * NEED;
           if (surA > 0 && surB < 0) {
             const x = Math.min(surA * 0.6, -surB) * open;
             foodNet[a.id] -= x;
