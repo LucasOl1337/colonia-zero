@@ -433,6 +433,7 @@ export class CreatureFactory {
     inst.receiveShadow = receiveShadow;
     inst.frustumCulled = false;
     this.group.add(inst);
+    this.disposables.push(inst);
     return inst;
   }
 

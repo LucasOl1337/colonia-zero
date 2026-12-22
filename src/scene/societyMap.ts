@@ -241,6 +241,24 @@ interface Traveller {
   kind: 'cart' | 'migrant' | 'coin';
 }
 
+function disposeObjectTree(root: THREE.Object3D): void {
+  const mats = new Set<THREE.Material>();
+  const geos = new Set<THREE.BufferGeometry>();
+  root.traverse((o) => {
+    const mesh = o as THREE.Mesh;
+    if (mesh.geometry) geos.add(mesh.geometry);
+    const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
+    if (Array.isArray(mat)) {
+      for (const m of mat) mats.add(m);
+    } else if (mat) {
+      mats.add(mat);
+    }
+    if (o instanceof THREE.InstancedMesh) o.dispose();
+  });
+  for (const g of geos) g.dispose();
+  for (const m of mats) m.dispose();
+}
+
 export interface MapAnchor {
   id: string;
   name: string;
@@ -282,6 +300,7 @@ export class SocietyMapView {
   private battleZones: Array<{ spot: number; until: number; winner: string; loser: string }> = [];
   private fires: Array<{ soc: string; until: number }> = [];
   private arcs = new THREE.Group();
+  private arcMat = new THREE.MeshBasicMaterial({ color: C('#7ef0b2') });
   private water: THREE.Mesh;
   private waterUniforms = { uTime: { value: 0 }, uRadius: { value: 8 } };
 
@@ -376,8 +395,15 @@ export class SocietyMapView {
       if (!old) continue;
       this.group.remove(old);
       old.geometry.dispose();
+      const mat = old.material as THREE.Material | THREE.Material[];
+      if (Array.isArray(mat)) mat.forEach((m) => m.dispose());
+      else mat.dispose();
+      old.dispose();
     }
-    for (const l of this.landmarks.values()) this.group.remove(l.group);
+    for (const l of this.landmarks.values()) {
+      this.group.remove(l.group);
+      disposeObjectTree(l.group);
+    }
     this.landmarks.clear();
     this.capitals.clear();
     this.walkers = [];
@@ -746,7 +772,7 @@ export class SocietyMapView {
           new THREE.Vector3((p.x + q.x) / 2, 4.4, (p.z + q.z) / 2),
           new THREE.Vector3(q.x, 1.6, q.z),
         );
-        this.arcs.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.035, 6), new THREE.MeshBasicMaterial({ color: C('#7ef0b2') })));
+        this.arcs.add(new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.035, 6), this.arcMat));
       }
     }
   }
@@ -1009,14 +1035,11 @@ export class SocietyMapView {
   }
 
   public dispose(): void {
-    this.group.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      mesh.geometry?.dispose();
-      const mat = mesh.material as THREE.Material | THREE.Material[] | undefined;
-      if (Array.isArray(mat)) mat.forEach((x) => x.dispose());
-      else mat?.dispose();
-    });
+    disposeObjectTree(this.group);
+    this.arcMat.dispose();
     this.group.clear();
+    this.landmarks.clear();
+    this.kits.clear();
   }
 }
 

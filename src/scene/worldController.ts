@@ -181,6 +181,7 @@ export class World3DController {
   private followEntering = 0;
   private sun!: THREE.DirectionalLight;
   private renderPaused = false;
+  private disposed = false;
 
   private raycaster = new THREE.Raycaster();
   private pointerDownPos = { x: 0, y: 0 };
@@ -237,16 +238,8 @@ export class World3DController {
     this.controls.minDistance = 4.0;
     this.controls.maxDistance = 56;
     this.controls.target.copy(this.desiredTarget);
-    this.controls.addEventListener('start', () => {
-      this.isTransitioningCamera = false;
-      if (this.cameraMode === 'cinema') {
-        this.cameraMode = 'overview';
-        this.onCameraModeChange?.('overview');
-      }
-    });
-    this.controls.addEventListener('end', () => {
-      this.followEntering = 0;
-    });
+    this.controls.addEventListener('start', this.handleControlsStart);
+    this.controls.addEventListener('end', this.handleControlsEnd);
 
     // Architectural laboratory three-point studio lighting (warm tungsten key + cool steel rim, translated from Veo/Nano Banana studies)
     const hemi = new THREE.HemisphereLight(0xa8c6e8, 0x1c2724, 0.88);
@@ -425,6 +418,18 @@ export class World3DController {
     this.applyInsets();
     this.camera.updateProjectionMatrix();
   }
+
+  private handleControlsStart = (): void => {
+    this.isTransitioningCamera = false;
+    if (this.cameraMode === 'cinema') {
+      this.cameraMode = 'overview';
+      this.onCameraModeChange?.('overview');
+    }
+  };
+
+  private handleControlsEnd = (): void => {
+    this.followEntering = 0;
+  };
 
   private handleContextLost = (e: Event): void => {
     e.preventDefault();
@@ -1618,6 +1623,7 @@ export class World3DController {
   }
 
   public animate = (): void => {
+    if (this.disposed) return;
     this.rafId = requestAnimationFrame(this.animate);
     const dt = Math.min(this.clock.getDelta(), 0.05);
     this.elapsed += dt;
@@ -1661,23 +1667,47 @@ export class World3DController {
   }
 
   public dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
     cancelAnimationFrame(this.rafId);
     this.resizeObserver.disconnect();
+    this.controls.removeEventListener('start', this.handleControlsStart);
+    this.controls.removeEventListener('end', this.handleControlsEnd);
     this.renderer.domElement.removeEventListener('pointerdown', this.handlePointerDown);
     this.renderer.domElement.removeEventListener('pointerup', this.handlePointerUp);
     this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost);
     this.renderer.domElement.removeEventListener('webglcontextrestored', this.handleContextRestored);
     this.clearCreatures();
     this.society?.dispose();
+    this.society = null;
+    for (const l of this.islandLights) {
+      if (l instanceof THREE.Light) l.dispose();
+    }
+    for (const l of this.societyLights) {
+      if (l instanceof THREE.Light) l.dispose();
+    }
+    this.islandLights = [];
+    this.societyLights = [];
     this.particleInst.geometry.dispose();
     (this.particleInst.material as THREE.Material).dispose();
+    this.particleInst.dispose();
     this.ringInst.geometry.dispose();
     (this.ringInst.material as THREE.Material).dispose();
+    this.ringInst.dispose();
     this.convictionRings.dispose();
     this.controls.dispose();
     this.factory.dispose();
     this.island.dispose();
     this.textures.dispose();
+    this.scene.clear();
+    this.currentFrame = null;
+    this.featuredEncounter = null;
+    this.speciesMap.clear();
+    this.spotVisitorMap.clear();
+    this.onSelectAgent = undefined;
+    this.onCameraModeChange = undefined;
+    this.onContextChange = undefined;
+    this.onCalloutsUpdate = undefined;
     this.renderer.dispose();
     if (this.renderer.domElement.parentElement === this.container) {
       this.container.removeChild(this.renderer.domElement);
