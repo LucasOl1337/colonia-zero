@@ -269,7 +269,7 @@ export class SimulationEngine {
     if (!state || state.version !== 1 || !Array.isArray(state.agents) || !Array.isArray(state.species)) {
       throw new Error('Arquivo de estado inválido ou de outra versão.');
     }
-    const eng = new SimulationEngine({ ...state.rules, seed: state.rngState || 1 }, state.species);
+    const eng = new SimulationEngine(state.rules, state.species);
     const s = structuredClone(state);
     eng.agents = s.agents;
     eng.generation = s.generation;

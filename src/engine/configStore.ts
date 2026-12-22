@@ -131,6 +131,7 @@ export function sanitizeConfig(raw: unknown, fallbackAi: AiPrefs = DEFAULT_AI): 
   const presetId = typeof src.presetId === 'string' ? src.presetId : typeof src.id === 'string' ? src.id : 'importado';
   const gensRaw = typeof src.generations === 'number' ? src.generations : src.recommendedGenerations;
   const out: SimConfig = { presetId, name, rules, species, ai };
+  if (typeof src.seedAuto === 'boolean') out.seedAuto = src.seedAuto;
   if (typeof gensRaw === 'number' && Number.isFinite(gensRaw) && gensRaw > 0) out.generations = clampGenerations(gensRaw);
   return out;
 }

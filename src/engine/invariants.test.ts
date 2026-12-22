@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { configFromPreset, exportConfigJson, importConfigJson } from './configStore';
 import { PRESETS } from './presets';
+import { buildSave, parseSave, saveToJson } from './saveState';
 import { makeRules } from './scenarios';
 import { SimulationEngine } from './simulator';
 import { systemPreset } from './societies';
@@ -94,5 +96,29 @@ describe('Invariantes do motor de simulação', () => {
     expect(eng.injectAgents(spId, Number.NaN)).toEqual([]);
     expect(Number.isNaN(eng.history[0].counts[spId])).toBe(false);
     expect(eng.history[0].counts[spId]).toBe(before);
+  });
+
+  it('importar JSON exportado de configuração e estado salvo não perde campos', () => {
+    const ai = { enabled: true, defaultModel: 'cx/gpt-6-luna', routerId: 'hostinger' };
+    for (const preset of PRESETS) {
+      const cfg = {
+        ...configFromPreset(preset, ai),
+        seedAuto: true,
+        rules: { ...preset.rules, seed: 42 },
+      };
+      const imported = importConfigJson(exportConfigJson(cfg));
+      expect(imported, preset.id).toEqual(cfg);
+    }
+
+    const p = PRESETS.find((x) => x.id === 'politica-democracia')!;
+    const cfg = { ...configFromPreset(p, ai), seedAuto: true, rules: { ...p.rules, seed: 77 } };
+    const eng = new SimulationEngine(cfg.rules, cfg.species);
+    for (let i = 0; i < 10; i++) eng.stepGenerationSync();
+    const save = buildSave(cfg, eng, eng.recentEvents, 1700000000000);
+    const { save: loadedSave, engine: loadedEngine } = parseSave(saveToJson(save));
+
+    expect(loadedSave.config.seedAuto).toBe(true);
+    expect(loadedEngine.rules.seed).toBe(77);
+    expect(loadedEngine.exportState().rules.seed).toBe(77);
   });
 });
