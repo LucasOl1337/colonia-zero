@@ -201,7 +201,7 @@ export function lightSocietyScene(scene: THREE.Scene, renderer: THREE.WebGLRende
 function archetypeForSociety(look: SystemLook): CharacterArchetype {
   if (look === 'market') return 'tycoon';
   if (look === 'plan') return 'miner';
-  if (look === 'commons') return 'witch';
+  if (look === 'commons') return 'artisan';
   if (look === 'social') return 'supervisor';
   if (look === 'feudal') return 'queen';
   return 'slime';
@@ -443,25 +443,24 @@ export class SocietyMapView {
     ]) {
       buildGlacialPond(envB, gx, -0.782, gz, rx, rz);
     }
-    // 56 pinheiros 3-cones texturizados (`tex 7` + `tex 3`!) fechando o fundo, laterais e cantos — 100% Bosque da Vigília!
-    for (let i = 0; i < 56; i++) {
-      const a = (i / 56) * Math.PI * 2 + (envRng() - 0.5) * 0.08;
+    // 44 pinheiros 3-cones texturizados (`tex 7` + `tex 3`!) mais espaçados para o continente respirar sem perder o fechamento total
+    for (let i = 0; i < 44; i++) {
+      const a = (i / 44) * Math.PI * 2 + (envRng() - 0.5) * 0.08;
       const sinA = Math.sin(a);
-      // Abre pequena fresta bem no meio inferior para a câmera nunca bater num pinheiro
       if (sinA > 0.84 && Math.abs(Math.cos(a)) < 0.36) continue;
       const ring = i % 3;
-      const dist = 10.7 + ring * 2.2 + envRng() * 1.6;
+      const dist = 11.4 + ring * 2.4 + envRng() * 1.5;
       const px = Math.cos(a) * dist;
       const pz = Math.sin(a) * dist;
-      const h = 2.2 + envRng() * 1.45 + (sinA < 0 ? 0.5 : 0);
+      const h = 2.1 + envRng() * 1.35 + (sinA < 0 ? 0.45 : 0);
       buildBosquePine(envB, px, -0.86, pz, h);
     }
-    // 18 arbustos com bagas rubi ao redor da borda externa da lagoa
-    for (let i = 0; i < 18; i++) {
-      const a = (i / 18) * Math.PI * 2 + 0.16;
+    // 14 arbustos com bagas rubi ao redor da borda externa da lagoa
+    for (let i = 0; i < 14; i++) {
+      const a = (i / 14) * Math.PI * 2 + 0.16;
       if (Math.sin(a) > 0.84 && Math.abs(Math.cos(a)) < 0.36) continue;
-      const dist = 10.6 + envRng() * 1.2;
-      buildBerryBush(envB, Math.cos(a) * dist, -0.82, Math.sin(a) * dist, 1.0 + envRng() * 0.25, i);
+      const dist = 11.2 + envRng() * 1.1;
+      buildBerryBush(envB, Math.cos(a) * dist, -0.82, Math.sin(a) * dist, 0.96 + envRng() * 0.22, i);
     }
     // Fauna do Bosque ao redor do arquipélago
     buildLowPolyDeer(envB, -7.2, -0.80, -10.8, 0.50, true);
@@ -598,7 +597,7 @@ export class SocietyMapView {
         fieldAngle: Math.floor(this.random() * 6),
         valley: isValley,
         coastAngles: [],
-        hasWindmill: !isValley && this.random() < 0.22,
+        hasWindmill: !isValley && this.random() < 0.14,
       };
     });
 
@@ -903,26 +902,27 @@ export class SocietyMapView {
     return archetypeForSociety(soc.look);
   }
 
-  private pickNextOwnedHex(tileIdx: number, socId: string, prevTile: number): number {
+  private pickNextOwnedHex(tileIdx: number, socId: string, prevTile: number, avoid?: Set<number>): number {
     const cap = this.capitals.get(socId);
     const ownedNbrs = (this.neighbors[tileIdx] ?? []).filter((j) => this.tiles[j]?.owner === socId);
     if (ownedNbrs.length === 0) return tileIdx;
     const noCap = ownedNbrs.filter((j) => j !== cap);
     const base = noCap.length > 0 ? noCap : ownedNbrs;
-    const fresh = base.filter((j) => j !== prevTile);
-    const pool = fresh.length > 0 ? fresh : base;
+    const free = avoid ? base.filter((j) => !avoid.has(j)) : base;
+    const poolA = free.length > 0 ? free : base;
+    const fresh = poolA.filter((j) => j !== prevTile);
+    const pool = fresh.length > 0 ? fresh : poolA;
     return pool[Math.floor(this.random() * pool.length)];
   }
 
   private syncPeople(instant: boolean): void {
-    const total = [...this.socs.values()].reduce((s, x) => s + x.population, 0);
-    const scale = Math.min(0.16, MAX_PEOPLE / Math.max(1, total));
     for (const soc of this.socs.values()) {
       const own = this.tilesOf(soc.id);
       const cap = this.capitals.get(soc.id);
       const nonCap = own.filter((idx) => idx !== cap);
       const roamPool = nonCap.length > 0 ? nonCap : own;
-      const want = own.length === 0 ? 0 : clamp(Math.round(soc.population * scale), 4, 9);
+      // Densidade limpa e legível: 2 a 4 unidades civis bem espaçadas por sociedade (máx. 1 por hexágono)
+      const want = own.length === 0 ? 0 : clamp(Math.round(soc.population / 34), 2, 4);
       let mine = this.walkers.filter((w) => w.soc === soc.id);
       if (mine.length > want) {
         const drop = new Set(mine.slice(want));
@@ -930,19 +930,24 @@ export class SocietyMapView {
           let puffs = 0;
           for (const w of drop) {
             const t = this.tiles[w.fromTile];
-            if (t && puffs++ < 5) this.emit(t.cell.x, t.height + 0.20, t.cell.z, '#949aa3', 2, { up: 0.3, spread: 0.12, size: 0.06, life: 0.7, gravity: -0.1 });
+            if (t && puffs++ < 4) this.emit(t.cell.x, t.height + 0.20, t.cell.z, '#949aa3', 2, { up: 0.3, spread: 0.12, size: 0.06, life: 0.7, gravity: -0.1 });
           }
         }
         this.walkers = this.walkers.filter((w) => !drop.has(w));
         mine = mine.slice(0, want);
       }
+      const used = new Set<number>();
       for (const w of mine) {
         if (this.tiles[w.fromTile]?.owner !== soc.id || this.tiles[w.toTile]?.owner !== soc.id) {
           this.initWalkerHexRoute(w, roamPool, soc.id);
         }
+        used.add(w.toTile);
       }
       for (let k = mine.length; k < want; k++) {
-        const start = roamPool[k % roamPool.length];
+        const freeStarts = roamPool.filter((idx) => !used.has(idx));
+        const pickPool = freeStarts.length > 0 ? freeStarts : roamPool;
+        const start = pickPool[(k * 3) % pickPool.length];
+        used.add(start);
         const w: Walker = {
           soc: soc.id,
           arch: this.pickArch(soc),
@@ -950,33 +955,35 @@ export class SocietyMapView {
           toTile: start,
           prevTile: -1,
           progress: this.random(),
-          wait: 0,
-          speed: 0.32 + this.random() * 0.20,
+          wait: 0.2,
+          speed: 0.28 + this.random() * 0.16,
           phase: this.random() * 12,
-          scale: 0.94 + this.random() * 0.10,
+          scale: 0.96 + this.random() * 0.08,
         };
-        this.initWalkerHexRoute(w, roamPool, soc.id, start);
+        this.initWalkerHexRoute(w, roamPool, soc.id, start, used);
+        used.add(w.toTile);
         this.walkers.push(w);
       }
     }
     this.walkers = this.walkers.filter((w) => this.socs.has(w.soc));
   }
 
-  private initWalkerHexRoute(w: Walker, own: number[], socId: string, startTile?: number): void {
+  private initWalkerHexRoute(w: Walker, own: number[], socId: string, startTile?: number, avoid?: Set<number>): void {
     const from = startTile !== undefined ? startTile : own[Math.floor(this.random() * own.length)];
     w.fromTile = from;
     w.prevTile = -1;
-    w.toTile = this.pickNextOwnedHex(from, socId, -1);
-    w.progress = this.random() * 0.75;
-    w.wait = 0;
+    w.toTile = this.pickNextOwnedHex(from, socId, -1, avoid);
+    w.progress = this.random() * 0.65;
+    w.wait = 0.25;
   }
 
   private syncSoldiers(instant: boolean): void {
     const state = this.state!;
     for (const soc of this.socs.values()) {
       const own = this.tilesOf(soc.id);
-      // Sempre mantém ao menos 2 regimentos móveis de patrulha visíveis na colmeia por sociedade viva (estilo Civilization!)
-      const want = own.length === 0 ? 0 : clamp(Math.max(2, Math.ceil(soc.soldiers * 0.75)), 2, 8);
+      const atWar = soc.atWarWith.length > 0;
+      // Regimentos militares limpos e bem separados: 1 a 3 em paz, até 4 em guerra (nunca empilhados!)
+      const want = own.length === 0 ? 0 : clamp(Math.ceil(Math.max(1, soc.soldiers) / 3), 1, atWar ? 4 : 3);
       let mine = this.soldiers.filter((s) => s.soc === soc.id);
       if (mine.length > want) {
         const drop = new Set(mine.slice(want));
@@ -985,17 +992,17 @@ export class SocietyMapView {
         mine = mine.slice(0, want);
       }
       const cap = this.capitals.get(soc.id);
-      const borderHexes = own.filter((i) => this.neighbors[i].some((j) => this.tiles[j].owner !== soc.id));
-      const patrolRing = borderHexes.length > 0 ? borderHexes : own;
+      const borderHexes = own.filter((i) => i !== cap && this.neighbors[i].some((j) => this.tiles[j].owner !== soc.id));
+      const patrolRing = borderHexes.length > 0 ? borderHexes : own.filter((i) => i !== cap);
+      const fallbackRing = patrolRing.length > 0 ? patrolRing : own;
 
-      while (mine.length < want && patrolRing.length > 0) {
-        const startIdx = patrolRing[mine.length % patrolRing.length];
+      while (mine.length < want && fallbackRing.length > 0) {
+        const stepIdx = Math.max(1, Math.floor(fallbackRing.length / want));
+        const startIdx = fallbackRing[(mine.length * stepIdx) % fallbackRing.length];
         const st = this.tiles[startIdx];
-        const isCommander = mine.length === 0;
-        const arch: CharacterArchetype = isCommander ? archetypeForSociety(soc.look) : 'fighter';
         const s: Soldier = {
           soc: soc.id,
-          arch,
+          arch: 'guard',
           x: st.cell.x,
           z: st.cell.z,
           tx: st.cell.x,
@@ -1003,7 +1010,7 @@ export class SocietyMapView {
           y: st.height,
           tile: startIdx,
           patrolTarget: startIdx,
-          wait: this.random() * 0.6,
+          wait: 0.4 + this.random() * 0.6,
           phase: this.random() * 6,
         };
         this.soldiers.push(s);
@@ -1018,18 +1025,19 @@ export class SocietyMapView {
       const fought = state.battles.filter((b) => b.winner === soc.id || b.loser === soc.id);
 
       mine.forEach((s, k) => {
-        if (fought.length > 0 && k < mine.length * 0.75) {
+        s.arch = 'guard';
+        if (fought.length > 0 && k < Math.min(2, mine.length)) {
           const b = fought[k % fought.length];
           const t = this.tiles[b.spot];
           const from = this.tiles[cap ?? own[0]].cell;
           const dx = from.x - t.cell.x;
           const dz = from.z - t.cell.z;
           const len = Math.hypot(dx, dz) || 1;
-          const row = k % 4;
+          const lateral = (k - (Math.min(2, mine.length) - 1) * 0.5) * 0.52;
           s.tile = b.spot;
           s.patrolTarget = b.spot;
-          s.tx = t.cell.x + (dx / len) * (0.28 + (k % 2) * 0.16) + (-dz / len) * (row - 1.5) * 0.28;
-          s.tz = t.cell.z + (dz / len) * (0.28 + (k % 2) * 0.16) + (dx / len) * (row - 1.5) * 0.28;
+          s.tx = t.cell.x + (dx / len) * 0.40 + (-dz / len) * lateral;
+          s.tz = t.cell.z + (dz / len) * 0.40 + (dx / len) * lateral;
           s.y = t.height;
           return;
         }
@@ -1044,9 +1052,8 @@ export class SocietyMapView {
             const dx = e.cell.x - t.cell.x;
             const dz = e.cell.z - t.cell.z;
             const len = Math.hypot(dx, dz) || 1;
-            const slot = (Math.floor(k / front.length) % 3) - 1;
-            s.tx = t.cell.x + (dx / len) * 0.44 + (-dz / len) * slot * 0.28;
-            s.tz = t.cell.z + (dz / len) * 0.44 + (dx / len) * slot * 0.28;
+            s.tx = t.cell.x + (dx / len) * 0.34;
+            s.tz = t.cell.z + (dz / len) * 0.34;
           } else {
             s.tx = t.cell.x;
             s.tz = t.cell.z;
@@ -1054,9 +1061,9 @@ export class SocietyMapView {
           s.y = t.height;
           return;
         }
-        // Em paz: regimentos patrulham ativamente a fronteira da colmeia, cada um num hexágono distinto!
         if (this.tiles[s.tile]?.owner !== soc.id || this.tiles[s.patrolTarget]?.owner !== soc.id) {
-          const assigned = patrolRing[k % patrolRing.length];
+          const stepIdx = Math.max(1, Math.floor(fallbackRing.length / want));
+          const assigned = fallbackRing[(k * stepIdx) % fallbackRing.length];
           s.tile = assigned;
           s.patrolTarget = assigned;
           const t = this.tiles[assigned];
@@ -1215,22 +1222,23 @@ export class SocietyMapView {
       const soc = t.owner ? this.socs.get(t.owner) : undefined;
       const cap = soc ? this.capitals.get(soc.id) === i : false;
 
-      // Paletes e caixotes ripados estilo Enlatados no vale fértil livre
-      if (t.valley && !t.owner && fields < this.tiles.length * 2 && i % 2 === 0) {
+      // Caixotes de suprimentos espaçados no vale central (deixa o vale fértil limpo e respirando)
+      if (t.valley && !t.owner && fields < this.tiles.length * 2 && i % 4 === 0) {
         const a = (t.fieldAngle * Math.PI) / 3 + 0.4;
-        const fx = t.cell.x + Math.cos(a) * 0.24;
-        const fz = t.cell.z + Math.sin(a) * 0.24;
-        this.place(this.fields, fields++, fx, top + 0.004, fz, a, 0.90);
-        pushShadow(fx + 0.05, top, fz - 0.04, 0.54);
+        const fx = t.cell.x + Math.cos(a) * 0.20;
+        const fz = t.cell.z + Math.sin(a) * 0.20;
+        this.place(this.fields, fields++, fx, top + 0.004, fz, a, 0.86);
+        pushShadow(fx + 0.05, top, fz - 0.04, 0.50);
       }
 
-      if (!cap && !t.hasWindmill && t.coastAngles.length > 0 && trees < this.tiles.length * 3 && i % 2 === 1) {
+      const hasCoastalPine = !cap && !t.hasWindmill && t.coastAngles.length > 0 && i % 4 === 1;
+      if (hasCoastalPine && trees < this.tiles.length * 3) {
         const a = t.coastAngles[0];
-        const tx = t.cell.x + Math.cos(a) * 0.62;
-        const tz = t.cell.z + Math.sin(a) * 0.62;
-        const sc = 0.70 + ((i * 11) % 5) * 0.08;
+        const tx = t.cell.x + Math.cos(a) * 0.58;
+        const tz = t.cell.z + Math.sin(a) * 0.58;
+        const sc = 0.68 + ((i * 11) % 5) * 0.06;
         this.place(this.trees, trees++, tx, top + 0.002, tz, i * 0.7, sc);
-        pushShadow(tx + 0.05, top, tz - 0.04, sc * 0.52);
+        pushShadow(tx + 0.05, top, tz - 0.04, sc * 0.48);
       }
 
       if (soc) {
@@ -1241,19 +1249,19 @@ export class SocietyMapView {
           borderColor.lerp(C('#ff6854'), (0.5 + 0.5 * Math.sin(time * 6)) * 0.55);
         }
 
-        // Fronteiras culturais estilo Civilization: contorno contínuo em TODAS as arestas externas do território!
+        // Fronteiras culturais estilo Civilization + eixo limpo de estradas saindo só da Capital (zero teia poluída!)
+        let capRoads = 0;
         DIRS.forEach(([dq, dr]) => {
           const q = t.cell.q + dq;
           const r = t.cell.r + dr;
           const j = this.neighbors[i].find((n) => this.tiles[n].cell.q === q && this.tiles[n].cell.r === r);
           if (j !== undefined && this.tiles[j].owner === t.owner) {
-            // Estradas pavimentadas ligando a Capital aos seus hexágonos vizinhos e vilas desenvolvidas
             const aIdx = Math.min(i, j);
             const bIdx = Math.max(i, j);
             const pairKey = aIdx * 1024 + bIdx;
-            const otherCap = this.capitals.get(soc.id) === j;
-            if (!roadPairSeen.has(pairKey) && roads < maxRoads && (cap || otherCap || (t.hasWindmill && i < j))) {
+            if (cap && capRoads < 3 && !roadPairSeen.has(pairKey) && roads < maxRoads) {
               roadPairSeen.add(pairKey);
+              capRoads++;
               const nt = this.tiles[j];
               const ya = t.height + t.y + 0.015;
               const yb = nt.height + nt.y + 0.015;
@@ -1263,10 +1271,10 @@ export class SocietyMapView {
               const dx = nt.cell.x - t.cell.x;
               const dz = nt.cell.z - t.cell.z;
               const dy = yb - ya;
-              const len = Math.hypot(dx, dy, dz) * 0.84;
+              const len = Math.hypot(dx, dy, dz) * 0.80;
               this.dummy.position.set(mx, my, mz);
               this.dummy.lookAt(nt.cell.x, yb, nt.cell.z);
-              this.dummy.scale.set(0.92, 1, len);
+              this.dummy.scale.set(0.90, 1, len);
               this.dummy.updateMatrix();
               this.roads.setMatrixAt(roads++, this.dummy.matrix);
             }
@@ -1281,46 +1289,47 @@ export class SocietyMapView {
           this.borderGlow.setColorAt(borders++, borderColor);
         });
 
-        // Caravelas patrulhando continuamente a costa no mar glacial (unidades navais móveis!)
-        if (t.coastAngles.length > 0 && (cap || i % 5 === 0) && boats < MAX_BOATS - 6) {
+        // 1 caravela limpa patrulhando a costa próxima à capital de cada sociedade
+        if (cap && t.coastAngles.length > 0 && boats < MAX_BOATS - 6) {
           const cAng = t.coastAngles[0];
-          const patrol = Math.sin(time * 0.45 + i * 1.3) * 0.72;
+          const patrol = Math.sin(time * 0.42 + i * 1.3) * 0.85;
           const tanX = -Math.sin(cAng);
           const tanZ = Math.cos(cAng);
-          const bx = t.cell.x + Math.cos(cAng) * (INNER + 0.92) + tanX * patrol;
-          const bz = t.cell.z + Math.sin(cAng) * (INNER + 0.92) + tanZ * patrol;
-          const dirSign = Math.cos(time * 0.45 + i * 1.3) >= 0 ? 1 : -1;
+          const bx = t.cell.x + Math.cos(cAng) * (INNER + 0.96) + tanX * patrol;
+          const bz = t.cell.z + Math.sin(cAng) * (INNER + 0.96) + tanZ * patrol;
+          const dirSign = Math.cos(time * 0.42 + i * 1.3) >= 0 ? 1 : -1;
           const yaw = Math.atan2(tanX * dirSign, tanZ * dirSign);
-          this.place(this.boatMesh, boats, bx, -0.75 + Math.sin(time * 2.2 + i) * 0.025, bz, yaw, 1.15);
+          this.place(this.boatMesh, boats, bx, -0.75 + Math.sin(time * 2.2 + i) * 0.025, bz, yaw, 1.12);
           this.boatMesh.setColorAt(boats++, teamCol);
         }
 
+        // Regra de clareza visual ("1 elemento por casa"): ou moinho, ou pinheiro costeiro, ou 1 construção limpa (~55% das casas)
         if (t.hasWindmill && !cap && mills < this.tiles.length) {
           const ma = ((t.fieldAngle + 3) * Math.PI) / 3;
-          const mx = t.cell.x + Math.cos(ma) * 0.50;
-          const mz = t.cell.z + Math.sin(ma) * 0.50;
+          const mx = t.cell.x + Math.cos(ma) * 0.42;
+          const mz = t.cell.z + Math.sin(ma) * 0.42;
           this.place(this.windmills, mills, mx, top + 0.002, mz, ma, 0.92);
           this.windmills.setColorAt(mills++, teamCol);
           pushShadow(mx + 0.05, top, mz - 0.04, 0.54);
-        }
-
-        // Edifícios encostados nas bordas externas do hexágono — liberam o centro da colmeia para estradas e unidades!
-        const slots = cap ? 0 : Math.min(2, t.buildings);
-        for (let k = 0; k < slots; k++) {
-          const a = ((t.fieldAngle + 1 + k * 2) * Math.PI) / 3 + 0.3;
-          const d = 0.48;
-          const tier = (k === 0 ? t.tier : Math.max(1, t.tier - 1)) as 1 | 2 | 3 | 4;
-          const mesh = this.houseMeshes.get(tier)!;
-          const idx = houseCounts.get(tier) ?? 0;
-          if (idx >= 260) continue;
-          const age = time - (t.grow[k] ?? -10);
-          const grow = age <= 0 ? 0.001 : age < 0.65 ? back(age / 0.65) : 1;
-          const hx = t.cell.x + Math.cos(a) * d;
-          const hz = t.cell.z + Math.sin(a) * d;
-          this.place(mesh, idx, hx, top + 0.002, hz, (t.fieldAngle + k) * 0.55, 0.88, 0.88 * grow, 0.88);
-          mesh.setColorAt(idx, teamCol);
-          houseCounts.set(tier, idx + 1);
-          pushShadow(hx + 0.05, top, hz - 0.04, 0.58);
+        } else if (!cap && !hasCoastalPine && t.buildings > 0) {
+          // Alternância em xadrez deixa ~45% das casas abertas para respirar a colmeia e destacar as unidades!
+          const showHouse = (((t.cell.q * 3 + t.cell.r * 5) & 1) === 0) || (t.tier >= 3 && (i % 3 !== 0));
+          if (showHouse) {
+            const a = ((t.fieldAngle + 1) * Math.PI) / 3 + 0.3;
+            const d = 0.46;
+            const mesh = this.houseMeshes.get(t.tier)!;
+            const idx = houseCounts.get(t.tier) ?? 0;
+            if (idx < 260) {
+              const age = time - (t.grow[0] ?? -10);
+              const grow = age <= 0 ? 0.001 : age < 0.65 ? back(age / 0.65) : 1;
+              const hx = t.cell.x + Math.cos(a) * d;
+              const hz = t.cell.z + Math.sin(a) * d;
+              this.place(mesh, idx, hx, top + 0.002, hz, t.fieldAngle * 0.55, 0.92, 0.92 * grow, 0.92);
+              mesh.setColorAt(idx, teamCol);
+              houseCounts.set(t.tier, idx + 1);
+              pushShadow(hx + 0.05, top, hz - 0.04, 0.58);
+            }
+          }
         }
       }
     });
@@ -1389,6 +1398,11 @@ export class SocietyMapView {
       }
     }
 
+    // Conjunto de hexágonos ocupados por outras unidades para manter no máximo 1 unidade por casa!
+    const occupiedHexes = new Set<number>();
+    for (const w of this.walkers) occupiedHexes.add(w.toTile);
+    for (const s of this.soldiers) occupiedHexes.add(s.patrolTarget);
+
     // Unidades civis/colonas marchando de hexágono para hexágono sobre pedestais táticos Civilization!
     for (const w of this.walkers) {
       const soc = this.socs.get(w.soc);
@@ -1398,11 +1412,13 @@ export class SocietyMapView {
       } else {
         w.progress += dt * w.speed;
         if (w.progress >= 1) {
+          occupiedHexes.delete(w.toTile);
           w.prevTile = w.fromTile;
           w.fromTile = w.toTile;
-          w.toTile = this.pickNextOwnedHex(w.fromTile, soc.id, w.prevTile);
+          w.toTile = this.pickNextOwnedHex(w.fromTile, soc.id, w.prevTile, occupiedHexes);
+          occupiedHexes.add(w.toTile);
           w.progress = 0;
-          w.wait = 0.22 + (w.phase % 0.35);
+          w.wait = 0.35 + (w.phase % 0.45);
         }
       }
       const ta = this.tiles[w.fromTile];
@@ -1420,10 +1436,10 @@ export class SocietyMapView {
       const hop = Math.abs(stride) * 0.065;
       const teamCol = vividTeamColor(soc.color);
       if (civBases < MAX_UNIT_BASES) {
-        this.place(this.civilianBases, civBases, x, baseY, z, yaw, 0.94);
+        this.place(this.civilianBases, civBases, x, baseY, z, yaw, 0.96);
         this.civilianBases.setColorAt(civBases++, teamCol);
       }
-      this.pushActor(w.arch, x, baseY + 0.064 + hop, z, yaw, 0.56 * w.scale, stride, 0, teamCol, pushShadow);
+      this.pushActor(w.arch, x, baseY + 0.046 + hop, z, yaw, 0.56 * w.scale, stride, 0, teamCol, pushShadow);
     }
 
     // Regimentos militares patrulhando a fronteira da colmeia ou avançando em batalha, com pedestal hexagonal + estandarte!
@@ -1444,20 +1460,23 @@ export class SocietyMapView {
         if (s.wait > 0) {
           s.wait -= dt;
         } else {
+          const capIdx = this.capitals.get(soc.id);
           const borderNbrs = (this.neighbors[s.patrolTarget] ?? []).filter(
-            (j) => this.tiles[j]?.owner === soc.id && this.neighbors[j].some((k) => this.tiles[k]?.owner !== soc.id),
+            (j) => j !== capIdx && !occupiedHexes.has(j) && this.tiles[j]?.owner === soc.id && this.neighbors[j].some((k) => this.tiles[k]?.owner !== soc.id),
           );
-          const pool = borderNbrs.length > 0 ? borderNbrs : (this.neighbors[s.patrolTarget] ?? []).filter((j) => this.tiles[j]?.owner === soc.id);
+          const pool = borderNbrs.length > 0 ? borderNbrs : (this.neighbors[s.patrolTarget] ?? []).filter((j) => j !== capIdx && !occupiedHexes.has(j) && this.tiles[j]?.owner === soc.id);
           if (pool.length > 0) {
+            occupiedHexes.delete(s.patrolTarget);
             const next = pool[Math.floor(this.random() * pool.length)];
             s.tile = s.patrolTarget;
             s.patrolTarget = next;
+            occupiedHexes.add(next);
             const nt = this.tiles[next];
             s.tx = nt.cell.x;
             s.tz = nt.cell.z;
             s.y = nt.height;
           }
-          s.wait = 0.55 + (s.phase % 0.7);
+          s.wait = 0.75 + (s.phase % 0.8);
         }
       }
       const moving = dist > 0.04;
@@ -1472,12 +1491,12 @@ export class SocietyMapView {
         this.militaryBases.setColorAt(milBases++, teamCol);
       }
       if (banners < MAX_SOLDIERS + 12) {
-        const bx = s.x + Math.cos(yaw) * 0.34;
-        const bz = s.z - Math.sin(yaw) * 0.34;
-        this.place(this.unitBanners, banners, bx, baseY + 0.04, bz, Math.sin(time * 3.8 + s.phase) * 0.12, 0.84);
+        const bx = s.x + Math.cos(yaw) * 0.28;
+        const bz = s.z - Math.sin(yaw) * 0.28;
+        this.place(this.unitBanners, banners, bx, baseY + 0.03, bz, Math.sin(time * 3.8 + s.phase) * 0.10, 0.68);
         this.unitBanners.setColorAt(banners++, teamCol);
       }
-      this.pushActor(s.arch, s.x, baseY + 0.078 + Math.abs(stride) * 0.07, s.z, yaw, 0.62, stride, raise, teamCol, pushShadow);
+      this.pushActor(s.arch, s.x, baseY + 0.056 + Math.abs(stride) * 0.065, s.z, yaw, 0.62, stride, raise, teamCol, pushShadow);
     }
 
     this.travellers = this.travellers.filter((tr) => time < tr.start + tr.dur);

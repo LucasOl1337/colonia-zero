@@ -1563,10 +1563,17 @@ export class World3DController {
       else if (m?.overlord) sub = `paga tributo a ${names.get(m.overlord) ?? m.overlord}`;
       out.push({ id: `soc-${a.id}`, x: p.x, y: p.y, label: `${a.name} · ${people}`, sub, color: a.color, tone: 'society' });
     }
-    for (const [i, e] of (frame?.encounters ?? []).filter((x) => x.rounds[0]?.outcome === 'fight').slice(0, 3).entries()) {
+    const socBadges = out.slice();
+    for (const [i, e] of (frame?.encounters ?? []).filter((x) => x.rounds[0]?.outcome === 'fight').slice(0, 2).entries()) {
       const at = view.tilePosition(e.spotIndex);
-      const p = this.projectToScreen(at.x, at.y + 0.9, at.z, w, h);
-      if (p) out.push({ id: `war-${frame!.generation}-${i}`, x: p.x, y: p.y, label: 'BATALHA', tone: 'fight' });
+      const p = this.projectToScreen(at.x, at.y + 0.65, at.z, w, h);
+      if (!p) continue;
+      let bx = p.x;
+      let by = p.y;
+      for (const sb of socBadges) {
+        if (Math.abs(bx - sb.x) < 110 && Math.abs(by - sb.y) < 38) by = sb.y + 42;
+      }
+      out.push({ id: `war-${frame!.generation}-${i}`, x: bx, y: by, label: 'BATALHA', tone: 'fight' });
     }
     this.onCalloutsUpdate(out, null);
   }

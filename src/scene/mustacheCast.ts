@@ -587,18 +587,131 @@ function buildBotRig(): ArticulatedRig {
   return { body: body.toGeometry(), leftLeg: lLeg.toGeometry(), rightLeg: rLeg.toGeometry(), leftArm: lArm.toGeometry(), rightArm: rArm.toGeometry(), hipPivot: [hipX, hipY, 0], shoulderPivot: [shX, shY, 0], hasLegs: true };
 }
 
+/** Soldado / Guarda de Fronteira esculpido em anéis no padrão 1:1 MustacheAI (`operarios.mjs` / `anaoJade`):
+ * capacete de aço com penacho da facção, couraça, escudo heráldico chanfrado e lança metálica limpa. */
+function buildGuardRig(): ArticulatedRig {
+  const body = new LowPolyBuilder();
+  const lLeg = new LowPolyBuilder();
+  const rLeg = new LowPolyBuilder();
+  const lArm = new LowPolyBuilder();
+  const rArm = new LowPolyBuilder();
+  const hipX = 0.16, hipY = 0.42;
+  const shX = 0.37, shY = 0.98;
+
+  for (const [sign, leg] of [[-1, lLeg], [1, rLeg]] as const) {
+    const sx = sign * hipX;
+    leg.ovoid([sx, 0.10, 0.05], 0.14, 0.09, 0.20, BOTA, { tex: 9, sides: 8 });
+    leg.rings([sx, 0, 0], [[0.14, 0.105, 0.105], [0.42, 0.115, 0.115]], ACO_ESC, { tex: 9, sides: 8 });
+    leg.ovoid([sx, 0.28, 0.06], 0.095, 0.07, 0.06, METAL, { tex: 9, sides: 6 });
+    leg.translate(-sx, -hipY, 0);
+  }
+
+  // Couraça + túnica da facção + cinto de ferro com fivela dourada + ombreiras de aço
+  body.rings([0, 0, 0], [
+    [0.36, 0.34, 0.28], [0.54, 0.38, 0.30], [0.88, 0.39, 0.31], [1.06, 0.28, 0.24],
+  ], TEAM, { tex: 9, sides: 10, team: 1 });
+  body.rings([0, 0, 0], [[0.52, 0.40, 0.32], [0.62, 0.40, 0.32]], ACO_ESC, { tex: 9, sides: 10, caps: false });
+  body.box(0, 0.53, 0.32, 0.14, 0.11, 0.05, OURO, { tex: 9 });
+  body.box(0, 0.72, 0.29, 0.36, 0.24, 0.07, METAL, { tex: 9 });
+  for (const s of [-1, 1]) {
+    body.ovoid([s * 0.36, 1.00, 0], 0.14, 0.11, 0.14, METAL, { tex: 9, sides: 8 });
+  }
+
+  // Cabeça expressiva + elmo de aço chanfrado + penacho da facção no topo
+  body.ovoid([0, 1.24, 0.02], 0.24, 0.22, 0.23, PELE, { tex: 9, sides: 10 });
+  for (const s of [-1, 1]) {
+    body.ovoid([s * 0.09, 1.24, 0.23], 0.036, 0.044, 0.02, PRETO, { tex: -1, sides: 6 });
+  }
+  body.rings([0, 0, 0], [
+    [1.26, 0.29, 0.29], [1.34, 0.30, 0.30], [1.48, 0.25, 0.25], [1.56, 0.10, 0.10],
+  ], METAL, { tex: 9, sides: 10 });
+  // Aba frontal de viseira metálica + penacho da facção
+  body.box(0, 1.31, 0.22, 0.44, 0.06, 0.18, ACO_ESC, { tex: 9 });
+  body.box(0, 1.54, -0.02, 0.11, 0.22, 0.34, TEAM, { tex: 9, team: 1.25 });
+  body.box(0, 1.52, -0.02, 0.14, 0.06, 0.26, OURO, { tex: 9 });
+
+  // Braço esquerdo segurando escudo heráldico chanfrado na cor da facção
+  lArm.taper([-shX, shY, 0], [-0.46, 0.68, 0.14], 0.085, 0.08, TEAM, { tex: 9, sides: 8, team: 1 });
+  lArm.ovoid([-0.46, 0.64, 0.16], 0.095, 0.09, 0.095, ACO_ESC, { tex: 9, sides: 8 });
+  lArm.box(-0.50, 0.44, 0.24, 0.08, 0.56, 0.44, ACO, { tex: 9 });
+  lArm.box(-0.54, 0.48, 0.24, 0.04, 0.46, 0.36, TEAM, { tex: 9, team: 1 });
+  lArm.box(-0.56, 0.62, 0.24, 0.03, 0.16, 0.16, OURO, { tex: 9 });
+  lArm.translate(shX, -shY, 0);
+
+  // Braço direito segurando lança metálica limpa e compacta
+  rArm.taper([shX, shY, 0], [0.46, 0.70, 0.16], 0.085, 0.08, TEAM, { tex: 9, sides: 8, team: 1 });
+  rArm.ovoid([0.46, 0.66, 0.18], 0.095, 0.09, 0.095, ACO_ESC, { tex: 9, sides: 8 });
+  rArm.taper([0.48, 0.10, 0.20], [0.48, 1.64, 0.20], 0.036, 0.032, CABO, { tex: 9, sides: 6 });
+  rArm.prism(0.48, 1.62, 0.20, 0.085, 0.045, 0.01, 0.01, 0.38, METAL, { tex: 9, sides: 4 });
+  rArm.translate(-shX, -shY, 0);
+
+  return { body: body.toGeometry(), leftLeg: lLeg.toGeometry(), rightLeg: rLeg.toGeometry(), leftArm: lArm.toGeometry(), rightArm: rArm.toGeometry(), hipPivot: [hipX, hipY, 0], shoulderPivot: [shX, shY, 0], hasLegs: true };
+}
+
+/** Pioneiro / Artesão da Comuna esculpido em anéis (boina, túnica, avental creme, mochila e martelo limpo). */
+function buildArtisanRig(): ArticulatedRig {
+  const body = new LowPolyBuilder();
+  const lLeg = new LowPolyBuilder();
+  const rLeg = new LowPolyBuilder();
+  const lArm = new LowPolyBuilder();
+  const rArm = new LowPolyBuilder();
+  const hipX = 0.15, hipY = 0.40;
+  const shX = 0.34, shY = 0.94;
+
+  for (const [sign, leg] of [[-1, lLeg], [1, rLeg]] as const) {
+    const sx = sign * hipX;
+    leg.ovoid([sx, 0.095, 0.05], 0.135, 0.085, 0.19, BOTA, { tex: 9, sides: 8 });
+    leg.rings([sx, 0, 0], [[0.14, 0.095, 0.095], [0.40, 0.105, 0.105]], BORRACHA, { tex: 9, sides: 8 });
+    leg.translate(-sx, -hipY, 0);
+  }
+
+  // Túnica da facção + avental creme + lenço no pescoço + mochila nas costas
+  body.rings([0, 0, 0], [
+    [0.34, 0.32, 0.26], [0.54, 0.35, 0.28], [0.86, 0.34, 0.27], [1.02, 0.24, 0.21],
+  ], TEAM, { tex: 9, sides: 10, team: 1 });
+  body.box(0, 0.44, 0.26, 0.34, 0.44, 0.06, CREME, { tex: 9 });
+  body.rings([0, 0, 0], [[0.96, 0.28, 0.25], [1.05, 0.26, 0.23]], CREME, { tex: 9, sides: 10, caps: false });
+  body.box(0, 0.56, -0.32, 0.36, 0.38, 0.20, BOTA, { tex: 9 });
+  body.box(0, 0.86, -0.32, 0.38, 0.08, 0.22, CABO, { tex: 9 });
+
+  // Cabeça expressiva + boina chanfrada da facção (silhueta super limpa sem galhadas enroscando)
+  body.ovoid([0, 1.22, 0.02], 0.23, 0.21, 0.22, PELE, { tex: 9, sides: 10 });
+  body.ovoid([0, 1.19, 0.23], 0.055, 0.045, 0.045, NARIZ, { tex: 9, sides: 6 });
+  for (const s of [-1, 1]) {
+    body.ovoid([s * 0.085, 1.25, 0.22], 0.036, 0.044, 0.02, PRETO, { tex: -1, sides: 6 });
+  }
+  body.rings([0, 0, 0], [
+    [1.33, 0.25, 0.25], [1.39, 0.32, 0.30, 0.04, -0.02], [1.49, 0.26, 0.24, 0.06, -0.03], [1.54, 0.12, 0.12, 0.06, -0.03],
+  ], TEAM, { tex: 9, sides: 10, team: 1.25 });
+
+  lArm.taper([-shX, shY, 0], [-0.42, 0.62, 0.06], 0.08, 0.075, TEAM, { tex: 9, sides: 8, team: 1 });
+  lArm.ovoid([-0.42, 0.58, 0.06], 0.085, 0.085, 0.085, PELE, { tex: 9, sides: 8 });
+  lArm.translate(shX, -shY, 0);
+
+  rArm.taper([shX, shY, 0], [0.43, 0.66, 0.14], 0.08, 0.075, TEAM, { tex: 9, sides: 8, team: 1 });
+  rArm.ovoid([0.43, 0.62, 0.16], 0.085, 0.085, 0.085, PELE, { tex: 9, sides: 8 });
+  // Martelo / ferramenta compacta de construção
+  rArm.taper([0.45, 0.42, 0.18], [0.45, 1.06, 0.24], 0.034, 0.032, CABO, { tex: 9, sides: 6 });
+  rArm.box(0.45, 1.00, 0.24, 0.14, 0.14, 0.28, ACO, { tex: 9 });
+  rArm.translate(-shX, -shY, 0);
+
+  return { body: body.toGeometry(), leftLeg: lLeg.toGeometry(), rightLeg: rLeg.toGeometry(), leftArm: lArm.toGeometry(), rightArm: rArm.toGeometry(), hipPivot: [hipX, hipY, 0], shoulderPivot: [shX, shY, 0], hasLegs: true };
+}
+
 export function buildMustacheRig(arch: CharacterArchetype): ArticulatedRig {
   switch (arch) {
     case 'miner': return buildMinerRig();
     case 'slime': return buildSlimeRig();
-    case 'witch':
-    case 'rebel': return buildWitchRig();
+    case 'witch': return buildWitchRig();
+    case 'artisan':
+    case 'rebel': return buildArtisanRig();
     case 'queen':
     case 'monarch': return buildQueenRig();
-    case 'supervisor':
-    case 'warden': return buildSupervisorRig();
-    case 'fighter':
-    case 'brute': return buildFighterRig();
+    case 'supervisor': return buildSupervisorRig();
+    case 'guard':
+    case 'warden':
+    case 'brute': return buildGuardRig();
+    case 'fighter': return buildFighterRig();
     case 'tycoon': return buildTycoonRig();
     case 'bot': return buildBotRig();
   }

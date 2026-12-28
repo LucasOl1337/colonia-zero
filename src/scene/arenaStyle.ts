@@ -22,6 +22,8 @@ export type CharacterArchetype =
   | 'queen'      // Soberana de gola em leque, coroa de pontas e lanterna (1:1 iris-provisoria do Bosque)
   | 'bot'        // Autômato IA esculpido em anéis e visor CRT ciano
   | 'tycoon'     // Magnata esculpido em anéis com cartola, bigodão e maleta
+  | 'guard'      // Soldado / Guarda de fronteira (capacete de aço, penacho, escudo e lança 1:1 MustacheAI)
+  | 'artisan'    // Pioneiro / Artesão da comuna (boina, avental, mochila e ferramenta limpa 1:1 MustacheAI)
   // Aliases de compatibilidade (usados pelo cz-estudio/mapa/tropas.ts)
   | 'brute'
   | 'warden'
@@ -37,6 +39,8 @@ export const ALL_ARCHETYPES: readonly CharacterArchetype[] = [
   'queen',
   'bot',
   'tycoon',
+  'guard',
+  'artisan',
 ];
 
 /** Resolução compartilhada da tela para a vinheta `acabamento()` idêntica ao `render.mjs` do MustacheAI. */
@@ -1259,44 +1263,39 @@ export function buildCartGeometry(): THREE.BufferGeometry {
   return b.toGeometry();
 }
 
-/** Pedestal tático de unidade móvel (estilo Civilization em aço oxidado + anel da facção MustacheAI). */
+/** Pedestal tático limpo de unidade móvel (estilo Civilization em aço oxidado + anel discreto da facção). */
 export function buildUnitBaseGeometry(military: boolean): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
   const sides = military ? 6 : 10;
-  const rOut = military ? 0.44 : 0.36;
-  const rRing = military ? 0.37 : 0.30;
-  const rIn = military ? 0.27 : 0.22;
-  const h = military ? 0.055 : 0.042;
+  const rOut = military ? 0.37 : 0.30;
+  const rRing = military ? 0.31 : 0.25;
+  const rIn = military ? 0.22 : 0.18;
+  const h = military ? 0.036 : 0.026;
   const rotY = military ? Math.PI / 6 : 0;
   b.prism(0, 0.0, 0, rOut, rOut, rOut * 0.94, rOut * 0.94, h, C_IRON, { tex: 1, sides, rotY });
-  b.prism(0, h, 0, rRing, rRing, rRing * 0.96, rRing * 0.96, 0.018, [1, 1, 1], { tex: 0, sides, rotY, team: 1 });
-  b.prism(0, h + 0.018, 0, rIn, rIn, rIn * 0.95, rIn * 0.95, 0.010, C_STONE, { tex: 2, sides, rotY });
-  if (military) {
-    // Pontas douradas nos cantos frontais do hexágono militar
-    for (const sx of [-0.22, 0.22]) b.box(sx, h + 0.008, 0.28, 0.06, 0.035, 0.06, C_GOLD, { tex: 1 });
-  }
+  b.prism(0, h, 0, rRing, rRing, rRing * 0.96, rRing * 0.96, 0.014, [1, 1, 1], { tex: 0, sides, rotY, team: 1 });
+  b.prism(0, h + 0.014, 0, rIn, rIn, rIn * 0.95, rIn * 0.95, 0.008, C_STONE, { tex: 2, sides, rotY });
   return b.toGeometry();
 }
 
-/** Estandarte militar vertical de unidade móvel (estilo Civilization — haste de ferro + flâmula da facção). */
+/** Estandarte militar compacto de unidade móvel (haste limpa + flâmula triangular sem poluir a tela). */
 export function buildUnitBannerGeometry(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.taper([0, 0.0, 0], [0, 1.56, 0], 0.034, 0.024, C_IRON, { tex: 1, sides: 6 });
-  b.prism(0, 1.54, 0, 0.075, 0.075, 0.012, 0.012, 0.17, C_GOLD, { tex: 1, sides: 4 });
-  b.box(0.24, 1.44, 0, 0.48, 0.045, 0.045, C_IRON, { tex: 1 });
-  // Flâmula vertical de estandarte (cor da facção + brasão claro central)
-  b.box(0.24, 1.00, 0, 0.42, 0.44, 0.036, [1, 1, 1], { tex: 7, team: 1 });
-  b.box(0.24, 1.14, 0.005, 0.24, 0.16, 0.044, [1, 1, 1], { tex: 0, team: 1.35 });
-  b.box(0.24, 0.98, 0, 0.42, 0.045, 0.042, C_GOLD, { tex: 1 });
+  b.taper([0, 0.0, 0], [0, 1.24, 0], 0.028, 0.020, C_IRON, { tex: 1, sides: 6 });
+  b.prism(0, 1.22, 0, 0.06, 0.06, 0.01, 0.01, 0.13, C_GOLD, { tex: 1, sides: 4 });
+  b.box(0.18, 1.14, 0, 0.34, 0.036, 0.036, C_IRON, { tex: 1 });
+  b.box(0.18, 0.84, 0, 0.30, 0.30, 0.028, [1, 1, 1], { tex: 7, team: 1 });
+  b.box(0.18, 0.94, 0.004, 0.16, 0.11, 0.034, [1, 1, 1], { tex: 0, team: 1.35 });
+  b.box(0.18, 0.82, 0, 0.30, 0.034, 0.032, C_GOLD, { tex: 1 });
   return b.toGeometry();
 }
 
-/** Trecho de estrada pavimentada entre hexágonos vizinhos (laje escura `tex 2` + meio-fio metálico). */
+/** Trecho de estrada pavimentada sutil entre a capital e casas vizinhas (`tex 2`, fino e limpo). */
 export function buildHexRoadGeometry(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.box(0, 0.0, 0, 0.26, 0.022, 1.0, [0.34, 0.40, 0.44], { tex: 2, u: 1, v: 3 });
-  b.box(-0.145, 0.0, 0, 0.036, 0.028, 1.0, C_IRON, { tex: 1 });
-  b.box(0.145, 0.0, 0, 0.036, 0.028, 1.0, C_IRON, { tex: 1 });
+  b.box(0, 0.0, 0, 0.16, 0.018, 1.0, [0.43, 0.49, 0.53], { tex: 2, u: 1, v: 3 });
+  b.box(-0.095, 0.0, 0, 0.024, 0.022, 1.0, [0.26, 0.32, 0.36], { tex: 1 });
+  b.box(0.095, 0.0, 0, 0.024, 0.022, 1.0, [0.26, 0.32, 0.36], { tex: 1 });
   return b.toGeometry();
 }
 
