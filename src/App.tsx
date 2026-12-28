@@ -203,8 +203,8 @@ export function App() {
   const [speed, setSpeed] = useState<SpeedOption>(() => loadSettings().startSpeed);
   const [cameraMode, setCameraMode] = useState<CameraMode>('overview');
   const [activeTab, setActiveTab] = useState<SidebarTab>('species');
-  // Celular em pé: painel e gráfico começam fechados para a ilha e os controles ficarem à vista
-  const [panelOpen, setPanelOpen] = useState(() => !isCompactScreen());
+  // O palco 3D começa sempre em tela cheia; o Laboratório abre a um clique no dock inferior
+  const [panelOpen, setPanelOpen] = useState(false);
   const [cleanMode, setCleanMode] = useState(false);
   const [chartCollapsed, setChartCollapsed] = useState(() => isCompactScreen());
   const [glLost, setGlLost] = useState(false);

@@ -164,13 +164,12 @@ export class World3DController {
   private societyLights: THREE.Object3D[] = [];
   private islandLights: THREE.Object3D[] = [];
   private islandBackground: THREE.Scene['background'] = null;
-  private islandFog: THREE.Scene['fog'] = null;
   private insetRight = 0;
   private insetCheck = 0;
 
   private cameraMode: CameraMode = 'overview';
-  private desiredCamPos = new THREE.Vector3(0, 21.5, 31.5);
-  private desiredTarget = new THREE.Vector3(0, -1.0, 0.5);
+  private desiredCamPos = new THREE.Vector3(1.2, 23.5, 25.5);
+  private desiredTarget = new THREE.Vector3(0, -0.4, 0.4);
   private isTransitioningCamera = false;
   private cinemaAngle = 0;
   private cinemaTime = 0;
@@ -219,16 +218,15 @@ export class World3DController {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(width, height);
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.shadowMap.enabled = false;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.textures = createProceduralTextures();
-    this.scene.background = new THREE.Color('#588c9e');
-    this.scene.fog = new THREE.FogExp2(0x6398a8, 0.0022);
+    this.scene.background = new THREE.Color('#afc3d2');
+    this.scene.fog = null;
 
     this.camera = new THREE.PerspectiveCamera(38, width / height, 0.25, 220);
     this.camera.position.copy(this.desiredCamPos);
@@ -268,7 +266,6 @@ export class World3DController {
     this.scene.add(rim);
     this.islandLights = [hemi, sun, rim];
     this.islandBackground = this.scene.background;
-    this.islandFog = this.scene.fog;
 
     this.island = createIslandDiorama(this.textures);
     this.scene.add(this.island.group);
@@ -389,8 +386,8 @@ export class World3DController {
     const h = Math.max(240, this.container.clientHeight);
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const r = this.society?.radius ?? 9;
-    const byWidth = (r * 0.94) / (tan * (w / h));
-    const byHeight = (r * 0.86) / tan;
+    const byWidth = (r * 1.02) / (tan * (w / h));
+    const byHeight = (r * 0.96) / tan;
     return Math.max(byWidth, byHeight);
   }
 
@@ -412,9 +409,10 @@ export class World3DController {
     this.ringInst.visible = !on;
     this.convictionRings.visible = !on;
     if (on) this.leaderMarker.visible = false;
-    this.scene.background = on ? new THREE.Color('#5a7c8c') : this.islandBackground;
-    this.scene.fog = on ? null : this.islandFog;
-    this.renderer.toneMappingExposure = on ? 1.04 : 1.08;
+    this.scene.background = on ? new THREE.Color('#afc3d2') : this.islandBackground;
+    this.scene.fog = null;
+    this.renderer.toneMapping = THREE.NoToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     this.controls.minDistance = on ? 2.6 : 4.0;
     this.controls.maxDistance = on ? 110 : 56;
     this.camera.far = on ? 320 : 220;
@@ -500,31 +498,11 @@ export class World3DController {
   public setQuality(q: GraphicsQuality): void {
     const dpr = window.devicePixelRatio || 1;
     this.renderer.setPixelRatio(
-      q === 'baixa' ? Math.min(dpr, 0.85) : q === 'media' ? Math.min(dpr, 1.25) : Math.min(dpr, 2),
+      q === 'baixa' ? Math.min(dpr, 0.85) : q === 'media' ? Math.min(dpr, 1.35) : Math.min(dpr, 2),
     );
-    const shadows = q !== 'baixa';
-    if (this.renderer.shadowMap.enabled !== shadows) {
-      this.renderer.shadowMap.enabled = shadows;
-      this.sun.castShadow = shadows;
-      this.scene.traverse((o) => {
-        const mat = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
-        if (Array.isArray(mat)) mat.forEach((m) => (m.needsUpdate = true));
-        else if (mat) mat.needsUpdate = true;
-      });
-    }
-    for (const l of this.societyLights) if (l instanceof THREE.DirectionalLight && l.castShadow !== undefined) {
-      if (l.shadow.mapSize.x !== (q === 'alta' ? 2048 : 1024)) {
-        l.shadow.mapSize.setScalar(q === 'alta' ? 2048 : 1024);
-        l.shadow.map?.dispose();
-        l.shadow.map = null as unknown as THREE.WebGLRenderTarget;
-      }
-    }
-    const size = q === 'alta' ? 2048 : 1024;
-    if (shadows && this.sun.shadow.mapSize.x !== size) {
-      this.sun.shadow.mapSize.set(size, size);
-      this.sun.shadow.map?.dispose();
-      this.sun.shadow.map = null as unknown as THREE.WebGLRenderTarget;
-    }
+    // Sombras por disco de contato (padrão MustacheAI): mantém shadowMap desligado para nitidez máxima
+    this.renderer.shadowMap.enabled = false;
+    this.sun.castShadow = false;
     this.island.setDetailLevel(q);
     this.handleResize();
   }
@@ -547,8 +525,8 @@ export class World3DController {
       const d = this.societyDistance();
       const portrait = this.container.clientWidth < this.container.clientHeight;
       if (mode === 'overview') {
-        this.desiredTarget.set(0, -0.6, portrait ? 0 : 0.6);
-        this.desiredCamPos.set(0, d * (portrait ? 0.86 : 0.72), d * (portrait ? 0.56 : 0.72));
+        this.desiredTarget.set(0, -0.4, portrait ? 0 : 0.4);
+        this.desiredCamPos.set(d * 0.06, d * (portrait ? 0.88 : 0.78), d * (portrait ? 0.56 : 0.66));
         this.isTransitioningCamera = true;
         return;
       }
@@ -564,8 +542,8 @@ export class World3DController {
       }
     }
     if (mode === 'overview') {
-      this.desiredCamPos.set(0, 21.5, 31.5);
-      this.desiredTarget.set(0, -1.0, 0.5);
+      this.desiredCamPos.set(1.2, 23.5, 25.5);
+      this.desiredTarget.set(0, -0.4, 0.4);
       this.isTransitioningCamera = true;
     } else if (mode === 'top') {
       this.desiredCamPos.set(0, 35, 3.6);
@@ -1066,7 +1044,7 @@ export class World3DController {
       } else {
         const rounds = enc.rounds;
         const r = rounds[Math.min(rounds.length - 1, Math.floor(actionT * Math.max(1, rounds.length)))];
-        const shrink = THREE.MathUtils.clamp(1 - Math.max(0, actionT - 0.12) * 0.92, 0.08, 1);
+        const shrink = THREE.MathUtils.clamp(1 - Math.max(0, actionT - 0.12) * 0.55, 0.45, 1);
         let shiftL = 0;
         let shiftR = 0;
         let lift = 0;
