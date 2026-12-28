@@ -1222,24 +1222,81 @@ export function buildSupplyCrateGeometry(): THREE.BufferGeometry {
   return b.toGeometry();
 }
 
+/** Navio / Caravela MustacheAI para patrulha e comércio costeiro no mapa estilo Civilization. */
 export function buildBoatGeometry(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.prism(0, 0.0, 0, 0.18, 0.42, 0.24, 0.50, 0.20, C_WOOD, { tex: 1, sides: 6 });
-  b.taper([0, 0.18, 0.04], [0, 0.92, 0.04], 0.030, 0.022, C_IRON, { tex: 1, sides: 5 });
-  b.tri([0, 0.88, 0.04], [0, 0.28, 0.38], [0, 0.28, 0.04], C_PAPER, { tex: 7 });
-  b.tri([0, 0.88, 0.04], [0, 0.28, 0.04], [0, 0.28, 0.38], C_PAPER, { tex: 7 });
-  b.tri([0, 0.88, 0.04], [0, 0.36, -0.28], [0, 0.36, 0.04], [1, 1, 1], { tex: 7, team: 1 });
-  b.tri([0, 0.88, 0.04], [0, 0.36, 0.04], [0, 0.36, -0.28], [1, 1, 1], { tex: 7, team: 1 });
+  b.prism(0, 0.0, 0, 0.22, 0.48, 0.29, 0.58, 0.22, C_WOOD, { tex: 1, sides: 6 });
+  b.box(0, 0.20, -0.18, 0.34, 0.14, 0.26, C_WOOD, { tex: 1 });
+  b.box(0, 0.22, 0.08, 0.30, 0.06, 0.34, C_CREAM, { tex: 2 });
+  b.taper([0, 0.20, 0.04], [0, 1.08, 0.04], 0.036, 0.026, C_IRON, { tex: 1, sides: 5 });
+  // Vela quadrada principal na cor da facção + faixa creme + flâmula no topo
+  b.box(0, 0.88, 0.06, 0.62, 0.04, 0.04, C_WOOD, { tex: 1 });
+  b.box(0, 0.42, 0.08, 0.56, 0.44, 0.035, [1, 1, 1], { tex: 7, team: 1 });
+  b.box(0, 0.58, 0.095, 0.56, 0.10, 0.03, C_PAPER, { tex: 7 });
+  b.tri([0, 1.06, 0.04], [0, 0.94, 0.04], [0, 1.00, -0.26], [1, 1, 1], { tex: 7, team: 1.3 });
+  b.tri([0, 1.06, 0.04], [0, 1.00, -0.26], [0, 0.94, 0.04], [1, 1, 1], { tex: 7, team: 1.3 });
   return b.toGeometry();
 }
 
+/** Caravana mercante coberta (estilo Civilization + MustacheAI Enlatados) trafegando pelas estradas hexagonais. */
 export function buildCartGeometry(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.box(0, 0.10, 0, 0.30, 0.12, 0.44, C_WOOD, { tex: 1 });
-  b.crate(0, 0.22, -0.02, 0.24, 0.28, 0.20, false);
-  for (const sx of [-0.17, 0.17]) {
-    for (const sz of [-0.12, 0.12]) b.box(sx, 0.0, sz, 0.05, 0.16, 0.16, C_IRON, { tex: 1 });
+  // Chassi de madeira + 4 rodas ferradas + varais frontais
+  b.box(0, 0.14, 0, 0.38, 0.12, 0.58, C_WOOD, { tex: 1 });
+  b.crate(0, 0.26, -0.18, 0.30, 0.20, 0.20, false);
+  // Toldo arqueado na cor da facção com armação creme
+  b.box(0, 0.26, 0.06, 0.36, 0.24, 0.36, [1, 1, 1], { tex: 7, team: 1 });
+  b.prism(0, 0.50, 0.06, 0.21, 0.21, 0.12, 0.18, 0.14, [1, 1, 1], { tex: 7, sides: 6, team: 1.25 });
+  b.box(0, 0.28, 0.245, 0.28, 0.18, 0.03, C_PAPER, { tex: 7 });
+  // Lanterna âmbar frontal
+  b.box(0, 0.28, 0.30, 0.08, 0.09, 0.06, C_GLASS_LIT, { tex: 8.30 });
+  for (const sx of [-0.21, 0.21]) {
+    for (const sz of [-0.16, 0.16]) {
+      b.box(sx, 0.0, sz, 0.06, 0.20, 0.20, C_IRON, { tex: 1 });
+      b.box(sx + (sx > 0 ? 0.02 : -0.02), 0.07, sz, 0.03, 0.07, 0.07, C_GOLD, { tex: 1 });
+    }
   }
+  return b.toGeometry();
+}
+
+/** Pedestal tático de unidade móvel (estilo Civilization em aço oxidado + anel da facção MustacheAI). */
+export function buildUnitBaseGeometry(military: boolean): THREE.BufferGeometry {
+  const b = new LowPolyBuilder();
+  const sides = military ? 6 : 10;
+  const rOut = military ? 0.44 : 0.36;
+  const rRing = military ? 0.37 : 0.30;
+  const rIn = military ? 0.27 : 0.22;
+  const h = military ? 0.055 : 0.042;
+  const rotY = military ? Math.PI / 6 : 0;
+  b.prism(0, 0.0, 0, rOut, rOut, rOut * 0.94, rOut * 0.94, h, C_IRON, { tex: 1, sides, rotY });
+  b.prism(0, h, 0, rRing, rRing, rRing * 0.96, rRing * 0.96, 0.018, [1, 1, 1], { tex: 0, sides, rotY, team: 1 });
+  b.prism(0, h + 0.018, 0, rIn, rIn, rIn * 0.95, rIn * 0.95, 0.010, C_STONE, { tex: 2, sides, rotY });
+  if (military) {
+    // Pontas douradas nos cantos frontais do hexágono militar
+    for (const sx of [-0.22, 0.22]) b.box(sx, h + 0.008, 0.28, 0.06, 0.035, 0.06, C_GOLD, { tex: 1 });
+  }
+  return b.toGeometry();
+}
+
+/** Estandarte militar vertical de unidade móvel (estilo Civilization — haste de ferro + flâmula da facção). */
+export function buildUnitBannerGeometry(): THREE.BufferGeometry {
+  const b = new LowPolyBuilder();
+  b.taper([0, 0.0, 0], [0, 1.56, 0], 0.034, 0.024, C_IRON, { tex: 1, sides: 6 });
+  b.prism(0, 1.54, 0, 0.075, 0.075, 0.012, 0.012, 0.17, C_GOLD, { tex: 1, sides: 4 });
+  b.box(0.24, 1.44, 0, 0.48, 0.045, 0.045, C_IRON, { tex: 1 });
+  // Flâmula vertical de estandarte (cor da facção + brasão claro central)
+  b.box(0.24, 1.00, 0, 0.42, 0.44, 0.036, [1, 1, 1], { tex: 7, team: 1 });
+  b.box(0.24, 1.14, 0.005, 0.24, 0.16, 0.044, [1, 1, 1], { tex: 0, team: 1.35 });
+  b.box(0.24, 0.98, 0, 0.42, 0.045, 0.042, C_GOLD, { tex: 1 });
+  return b.toGeometry();
+}
+
+/** Trecho de estrada pavimentada entre hexágonos vizinhos (laje escura `tex 2` + meio-fio metálico). */
+export function buildHexRoadGeometry(): THREE.BufferGeometry {
+  const b = new LowPolyBuilder();
+  b.box(0, 0.0, 0, 0.26, 0.022, 1.0, [0.34, 0.40, 0.44], { tex: 2, u: 1, v: 3 });
+  b.box(-0.145, 0.0, 0, 0.036, 0.028, 1.0, C_IRON, { tex: 1 });
+  b.box(0.145, 0.0, 0, 0.036, 0.028, 1.0, C_IRON, { tex: 1 });
   return b.toGeometry();
 }
 
