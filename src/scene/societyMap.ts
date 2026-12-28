@@ -1,11 +1,13 @@
 /**
- * Mapa vivo das Sociedades no padrão MustacheAI Arena / Bosque da Vigília (DIR-05):
- *  - Lajes hexagonais chanfradas com rejunte escuro e textura procedural nítida (64×64 Nearest + mipmap).
- *  - Base arquitetônica escura destacando o arquipélago sobre um entorno alpino/fiorde frio e dessaturado.
- *  - 6 cidadelas monumentais 3D low-poly, casas em 4 níveis, moinhos, fardos de trigo, pinheiros 3-cones.
- *  - Personagens 3D low-poly articulados estilo MustacheAI (cartola/bigode, anão mineiro, supervisor,
- *    rebelde de bandana, monarca coroado e soldados de elmo/machado) + discos de sombra de contato.
- *  - Zero sprites AI pixelados, zero nuvens/grão/bloom.
+ * Mapa vivo das Sociedades 1:1 no padrão MustacheAI Arena · Bosque da Vigília & Enlatados (DIR-05):
+ *  - Entorno denso preenchendo 100% da tela de ponta a ponta (zero céu vazio!): clareira nevada,
+ *    lagoa congelada sob o tabuleiro, 54+ pinheiros 3-cones texturizados (`tex 7` + `tex 3`),
+ *    manchas de gelo, arbustos com bagas rubi, cervos, raposas, corujas e coelhos.
+ *  - Lajes hexagonais chanfradas com textura procedural 64×64 MustacheAI (`tex 2`/`tex 3`),
+ *    rebites, trincas e rejunte escuro sobre base dupla de pedra e gelo.
+ *  - 6 cidadelas industriais/cívicas com chapas corrugadas, tubos, placas 5×7 (`BOLSA`, `USINA`,
+ *    `COMUNA`, `SENADO`, `FORTE`, `COFRE`) e janelas âmbar fosco (`tex 8.30`).
+ *  - Personagens 1:1 esculpidos de `mustacheCast.ts` + discos de sombra de contato.
  */
 import * as THREE from 'three';
 import { hexMap, type HexCell } from '../engine/hexMap';
@@ -14,7 +16,6 @@ import {
   ALL_ARCHETYPES,
   LowPolyBuilder,
   arenaSlabTint,
-  buildArchetypeRig,
   buildBerryBush,
   buildBoatGeometry,
   buildBosquePine,
@@ -22,35 +23,39 @@ import {
   buildCartGeometry,
   buildGlacialPond,
   buildHouseTierGeometry,
-  buildWheatBaleGeometry,
+  buildLowPolyDeer,
+  buildLowPolyFox,
+  buildLowPolyOwl,
+  buildLowPolyRabbit,
+  buildSnowPatch,
+  buildSupplyCrateGeometry,
   buildWindmillGeometry,
   createArenaMaterial,
-  createArenaSlabTexture,
   createContactShadowDiscGeo,
   createContactShadowMaterial,
   vividTeamColor,
-  type ArticulatedRig,
   type CharacterArchetype,
   type RGB,
 } from './arenaStyle';
+import { buildMustacheRig, type ArticulatedRig } from './mustacheCast';
 
 export type MapLens = 'world' | 'wealth' | 'food' | 'power';
 
 const R = 1.1;
-const INNER = R * Math.sqrt(3) / 2;
+const INNER = (R * Math.sqrt(3)) / 2;
 const DIRS: ReadonlyArray<[number, number]> = [[1, 0], [1, -1], [0, -1], [-1, 0], [-1, 1], [0, 1]];
 
-const MAX_PEOPLE = 72;
-const MAX_SOLDIERS = 48;
+const MAX_PEOPLE = 64;
+const MAX_SOLDIERS = 44;
 const MAX_PARTICLES = 160;
 const MAX_SHADOWS = 640;
 const MAX_BOATS = 28;
 const MAX_CARTS = 24;
 
 const WHITE = new THREE.Color('#ffffff');
-const SLAB_NEUTRAL = new THREE.Color('#7492a1');
-const SLAB_VALLEY = new THREE.Color('#84a2ae');
-const SLAB_DRY = new THREE.Color('#9e8b74');
+const SLAB_NEUTRAL = new THREE.Color(0.56, 0.67, 0.70); // Exact Bosque neutral slab
+const SLAB_VALLEY = new THREE.Color(0.60, 0.72, 0.75);
+const SLAB_DRY = new THREE.Color(0.62, 0.56, 0.46);
 
 const C = (hex: string) => new THREE.Color(hex);
 const clamp = (x: number, a: number, b: number) => Math.max(a, Math.min(b, x));
@@ -66,34 +71,30 @@ function rng(seed: number): () => number {
   };
 }
 
-function box(w: number, h: number, d: number): THREE.BufferGeometry {
+function box(w: number, h: number, d: number, tex = 0): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.box(0, -h / 2, 0, w, h, d, [1, 1, 1]);
+  b.box(0, -h / 2, 0, w, h, d, [1, 1, 1], { tex });
   return b.toGeometry();
 }
 
-/** Topo hexagonal chanfrado com leve recuo (`R * 0.962`) para formar o rejunte escuro entre todas as lajes. */
+/** Topo hexagonal chanfrado com textura MustacheAI (`tex 2`) e rejunte escuro entre todas as lajes. */
 function buildHexTopGeo(): THREE.BufferGeometry {
-  const b = new LowPolyBuilder();
   const rTop = R * 0.955;
   const rEdge = R * 0.968;
-  const h = 0.08;
-  const white: RGB = [1, 1, 1];
-
-  // Topo em 6 triângulos com UV centrada para alinhar textura de laje
+  const h = 0.085;
   const pos: number[] = [];
   const norm: number[] = [];
   const uv: number[] = [];
   const col: number[] = [];
-  const unlit: number[] = [];
+  const tex: number[] = [];
   const team: number[] = [];
 
-  const push = (x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number) => {
+  const push = (x: number, y: number, z: number, nx: number, ny: number, nz: number, u: number, v: number, tx: number) => {
     pos.push(x, y, z);
     norm.push(nx, ny, nz);
     uv.push(u, v);
     col.push(1, 1, 1);
-    unlit.push(0);
+    tex.push(tx);
     team.push(0);
   };
 
@@ -102,55 +103,49 @@ function buildHexTopGeo(): THREE.BufferGeometry {
     const a1 = Math.PI / 6 + ((i + 1) * Math.PI) / 3;
     const x0 = Math.cos(a0) * rTop, z0 = Math.sin(a0) * rTop;
     const x1 = Math.cos(a1) * rTop, z1 = Math.sin(a1) * rTop;
-    push(0, 0, 0, 0, 1, 0, 0.5, 0.5);
-    push(x1, 0, z1, 0, 1, 0, 0.5 + (x1 / (rTop * 2)) * 0.92, 0.5 + (z1 / (rTop * 2)) * 0.92);
-    push(x0, 0, z0, 0, 1, 0, 0.5 + (x0 / (rTop * 2)) * 0.92, 0.5 + (z0 / (rTop * 2)) * 0.92);
+    push(0, 0, 0, 0, 1, 0, 0.5, 0.5, 2);
+    push(x1, 0, z1, 0, 1, 0, 0.5 + (x1 / (rTop * 2)) * 0.92, 0.5 + (z1 / (rTop * 2)) * 0.92, 2);
+    push(x0, 0, z0, 0, 1, 0, 0.5 + (x0 / (rTop * 2)) * 0.92, 0.5 + (z0 / (rTop * 2)) * 0.92, 2);
 
-    // Chanfro lateral escuro da própria laje
     const bx0 = Math.cos(a0) * rEdge, bz0 = Math.sin(a0) * rEdge;
     const bx1 = Math.cos(a1) * rEdge, bz1 = Math.sin(a1) * rEdge;
     const angMid = (a0 + a1) * 0.5;
     const nx = Math.cos(angMid), nz = Math.sin(angMid);
-    push(bx0, -h, bz0, nx, 0.25, nz, 0.04, 0.04);
-    push(bx1, -h, bz1, nx, 0.25, nz, 0.96, 0.04);
-    push(x1, 0, z1, nx, 0.25, nz, 0.96, 0.96);
+    push(bx0, -h, bz0, nx, 0.25, nz, 0.04, 0.04, 2);
+    push(bx1, -h, bz1, nx, 0.25, nz, 0.96, 0.04, 2);
+    push(x1, 0, z1, nx, 0.25, nz, 0.96, 0.96, 2);
 
-    push(bx0, -h, bz0, nx, 0.25, nz, 0.04, 0.04);
-    push(x1, 0, z1, nx, 0.25, nz, 0.96, 0.96);
-    push(x0, 0, z0, nx, 0.25, nz, 0.04, 0.96);
+    push(bx0, -h, bz0, nx, 0.25, nz, 0.04, 0.04, 2);
+    push(x1, 0, z1, nx, 0.25, nz, 0.96, 0.96, 2);
+    push(x0, 0, z0, nx, 0.25, nz, 0.04, 0.96, 2);
   }
-  void b;
-  void white;
 
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('normal', new THREE.Float32BufferAttribute(norm, 3));
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
-  g.setAttribute('aUnlit', new THREE.Float32BufferAttribute(unlit, 1));
+  g.setAttribute('aTex', new THREE.Float32BufferAttribute(tex, 1));
   g.setAttribute('aTeam', new THREE.Float32BufferAttribute(team, 1));
   return g;
 }
 
-/** Base estrutural de pedra azul-ardósia escura sob cada hexágono (dá moldura arquitetônica limpa e zero buracos). */
+/** Base dupla de pedra escura e gelo (`tex 2`) igual ao Bosque da Vigília sob cada hexágono. */
 function buildHexBaseGeo(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  const topRim: RGB = [0.22, 0.31, 0.38];
-  const wallDark: RGB = [0.16, 0.23, 0.29];
-  // Plataforma com leve folga externa para fechar perfeitamente os rejuntes entre hexágonos vizinhos
-  b.prism(0, -0.14, 0, R * 1.008, R * 1.008, R * 1.004, R * 1.004, 0.115, topRim, { sides: 6, rotY: Math.PI / 6 });
-  b.prism(0, -0.82, 0, R * 1.04, R * 1.04, R * 1.008, R * 1.008, 0.68, wallDark, { sides: 6, rotY: Math.PI / 6 });
+  const geloRim: RGB = [0.38, 0.50, 0.58];
+  const bordaWall: RGB = [0.24, 0.34, 0.40];
+  b.prism(0, -0.14, 0, R * 1.008, R * 1.008, R * 1.004, R * 1.004, 0.115, geloRim, { tex: 2, sides: 6, rotY: Math.PI / 6 });
+  b.prism(0, -0.82, 0, R * 1.045, R * 1.045, R * 1.008, R * 1.008, 0.68, bordaWall, { tex: 2, sides: 6, rotY: Math.PI / 6 });
   return b.toGeometry();
 }
 
-/** Placa de gelo/espuma costeira facetada estilo Bosque da Vigília. */
 function buildFrostEdgeGeo(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.box(0, 0, 0, R * 0.94, 0.025, 0.26, [0.78, 0.86, 0.91]);
+  b.box(0, 0, 0, R * 0.95, 0.025, 0.28, [0.75, 0.82, 0.87], { tex: 3 });
   return b.toGeometry();
 }
 
-/** Pinheiro 3-cones com capa de neve do Bosque da Vigília (100% 3D low-poly). */
 function buildSinglePineGeo(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
   buildBosquePine(b, 0, 0, 0, 1.0);
@@ -162,8 +157,8 @@ export function lightSocietyScene(scene: THREE.Scene, renderer: THREE.WebGLRende
   renderer.toneMapping = THREE.NoToneMapping;
   renderer.toneMappingExposure = 1.0;
   renderer.shadowMap.enabled = false;
-  const hemi = new THREE.HemisphereLight('#d6e5f0', '#2a3d49', 1.15);
-  const sun = new THREE.DirectionalLight('#fff6e8', 1.55);
+  const hemi = new THREE.HemisphereLight('#d6e5f0', '#2a3d49', 1.05);
+  const sun = new THREE.DirectionalLight('#fff6e8', 1.45);
   sun.position.set(-14, 28, 14);
   const lights: THREE.Object3D[] = [hemi, sun];
   for (const l of lights) scene.add(l);
@@ -173,9 +168,10 @@ export function lightSocietyScene(scene: THREE.Scene, renderer: THREE.WebGLRende
 function archetypeForSociety(look: SystemLook): CharacterArchetype {
   if (look === 'market') return 'tycoon';
   if (look === 'plan') return 'miner';
-  if (look === 'commons') return 'rebel';
+  if (look === 'commons') return 'witch';
   if (look === 'social') return 'supervisor';
-  return 'monarch';
+  if (look === 'feudal') return 'queen';
+  return 'slime';
 }
 
 interface Tile {
@@ -300,7 +296,6 @@ export class SocietyMapView {
   private trees!: THREE.InstancedMesh;
   private foam!: THREE.InstancedMesh;
 
-  // Camadas 3D low-poly MustacheAI Arena
   private windmills!: THREE.InstancedMesh;
   private houseMeshes = new Map<1 | 2 | 3 | 4, THREE.InstancedMesh>();
   private actorPools = new Map<CharacterArchetype, ActorPool>();
@@ -319,8 +314,7 @@ export class SocietyMapView {
   private arcs = new THREE.Group();
   private arcMat = new THREE.MeshBasicMaterial({ color: C('#6fe3b0'), transparent: true, opacity: 0.78, toneMapped: false });
 
-  private waterMesh: THREE.Mesh;
-  private slabTex: THREE.DataTexture;
+  private envMesh: THREE.Mesh;
   private actorMat: THREE.ShaderMaterial;
   private buildingMat: THREE.ShaderMaterial;
   private ownedDisposables: Array<{ dispose: () => void }> = [];
@@ -336,28 +330,11 @@ export class SocietyMapView {
   private readonly col = new THREE.Color();
 
   constructor() {
-    this.slabTex = createArenaSlabTexture(31125);
-    this.ownedDisposables.push(this.slabTex);
-
-    this.actorMat = createArenaMaterial({
-      isActor: true,
-      useInstanceColor: true,
-      bosqueTone: 1,
-      fogColor: '#9eb4c4',
-      fogNear: 34,
-      fogFar: 120,
-    });
-    this.buildingMat = createArenaMaterial({
-      isActor: true,
-      useInstanceColor: true,
-      bosqueTone: 1,
-      fogColor: '#9eb4c4',
-      fogNear: 34,
-      fogFar: 120,
-    });
+    this.actorMat = createArenaMaterial({ isActor: true, useInstanceColor: true, tintAll: false, fogNear: 28, fogFar: 78 });
+    this.buildingMat = createArenaMaterial({ isActor: true, useInstanceColor: true, tintAll: false, fogNear: 28, fogFar: 78 });
     this.ownedDisposables.push(this.actorMat, this.buildingMat);
 
-    // Casas em 4 níveis arquitetônicos 3D low-poly
+    // 4 níveis de edifícios industriais/alpinos texturizados (zero caixas lisas!)
     for (const tier of [1, 2, 3, 4] as const) {
       const geo = buildHouseTierGeometry(tier);
       const mesh = this.instanced(geo, this.buildingMat, 260);
@@ -365,10 +342,10 @@ export class SocietyMapView {
       this.ownedDisposables.push(geo);
     }
 
-    // Pools articulados de personagens 3D low-poly estilo MustacheAI
+    // 8 pools articulados 1:1 do MustacheAI (`mustacheCast.ts`)
     for (const arch of ALL_ARCHETYPES) {
-      const rig = buildArchetypeRig(arch);
-      const max = arch === 'brute' ? MAX_SOLDIERS + 12 : MAX_PEOPLE;
+      const rig = buildMustacheRig(arch);
+      const max = arch === 'fighter' ? MAX_SOLDIERS + 12 : MAX_PEOPLE;
       const body = this.instanced(rig.body, this.actorMat, max);
       const leftLeg = this.instanced(rig.leftLeg, this.actorMat, max);
       const rightLeg = this.instanced(rig.rightLeg, this.actorMat, max);
@@ -378,59 +355,81 @@ export class SocietyMapView {
       this.ownedDisposables.push(rig.body, rig.leftLeg, rig.rightLeg, rig.leftArm, rig.rightArm);
     }
 
-    // Barcos e carroças 3D low-poly
     const boatGeo = buildBoatGeometry();
     const cartGeo = buildCartGeometry();
     this.boatMesh = this.instanced(boatGeo, this.buildingMat, MAX_BOATS);
     this.cartMesh = this.instanced(cartGeo, this.buildingMat, MAX_CARTS);
     this.ownedDisposables.push(boatGeo, cartGeo);
 
-    // Discos de sombra de contato limpos (zero shadow map)
     const shGeo = createContactShadowDiscGeo();
     const shMat = createContactShadowMaterial();
     this.shadowDiscs = this.instanced(shGeo, shMat, MAX_SHADOWS);
     this.shadowDiscs.renderOrder = 1;
     this.ownedDisposables.push(shGeo, shMat);
 
-    // Partículas geométricas simbólicas (faíscas de batalha, fumaça de crise)
-    const pGeo = box(1, 1, 1);
+    const pGeo = box(1, 1, 1, -1);
     const pMat = new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false });
     this.particleMesh = this.instanced(pGeo, pMat, MAX_PARTICLES);
     this.ownedDisposables.push(pGeo, pMat);
 
-    // Plano alpino nevado estilo Bosque da Vigília envolvendo o arquipélago + ilhotas de pinheiros e lagoas geladas
-    const waterB = new LowPolyBuilder();
-    waterB.box(0, -1.24, 0, 260, 0.44, 260, [0.84, 0.89, 0.93]);
-    // Lagoa glacial ampla sob o arquipélago (dá contraste nítido com a borda escura das lajes)
-    waterB.prism(0, -0.805, 0, 12.6, 12.6, 12.2, 12.2, 0.025, [0.46, 0.62, 0.72], { sides: 16 });
-    waterB.prism(0, -0.78, 0, 11.4, 11.4, 11.1, 11.1, 0.022, [0.56, 0.72, 0.81], { sides: 16 });
-    // Ilhotas nevadas, lagoas congeladas, pinheiros 3-cones e arbustos com bagas ao redor do tabuleiro!
+    // Entorno denso 1:1 Bosque da Vigília preenchendo 100% da tela de ponta a ponta (zero céu vazio!)
+    const envB = new LowPolyBuilder();
+    envB.box(0, -1.24, 0, 220, 0.44, 220, [0.88, 0.90, 0.93], { tex: 8 });
+    // Lagoa glacial sob o arquipélago com 3 degraus texturizados planos (`tex 3`, zero linhas radiais)
+    envB.prism(0, -0.805, 0, 10.0, 10.0, 9.7, 9.7, 0.024, [0.75, 0.82, 0.87], { tex: 3, sides: 16, u: 5, v: 5 });
+    envB.prism(0, -0.785, 0, 9.2, 9.2, 9.0, 9.0, 0.024, [0.38, 0.52, 0.66], { tex: 3, sides: 16, u: 5, v: 5 });
+    envB.prism(0, -0.764, 0, 8.4, 8.4, 8.2, 8.2, 0.022, [0.49, 0.63, 0.74], { tex: 3, sides: 16, u: 5, v: 5 });
+
     const envRng = rng(404);
-    for (let i = 0; i < 28; i++) {
-      const a = (i / 28) * Math.PI * 2 + (envRng() - 0.5) * 0.14;
-      const dist = 12.6 + (i % 2) * 2.6 + envRng() * 2.4;
+    // Manchas de neve/geada em volta de toda a tela
+    for (let i = 0; i < 36; i++) {
+      const a = (i / 36) * Math.PI * 2 + (envRng() - 0.5) * 0.16;
+      const dist = 10.8 + (i % 3) * 2.4 + envRng() * 2.2;
+      buildSnowPatch(envB, Math.cos(a) * dist, -0.796 + (i % 2) * 0.006, Math.sin(a) * dist, 1.3 + envRng() * 0.9, 1.0 + envRng() * 0.7, i % 3 !== 0);
+    }
+    // 6 lagoas congeladas periféricas
+    for (const [gx, gz, rx, rz] of [
+      [-11.2, -9.2, 2.5, 1.5], [11.6, -8.8, 2.7, 1.6], [-12.4, 7.6, 2.3, 1.5],
+      [11.8, 8.2, 2.6, 1.5], [-4.8, 12.2, 2.4, 1.3], [5.4, 12.5, 2.6, 1.4],
+    ]) {
+      buildGlacialPond(envB, gx, -0.782, gz, rx, rz);
+    }
+    // 56 pinheiros 3-cones texturizados (`tex 7` + `tex 3`!) fechando o fundo, laterais e cantos — 100% Bosque da Vigília!
+    for (let i = 0; i < 56; i++) {
+      const a = (i / 56) * Math.PI * 2 + (envRng() - 0.5) * 0.08;
+      const sinA = Math.sin(a);
+      // Abre pequena fresta bem no meio inferior para a câmera nunca bater num pinheiro
+      if (sinA > 0.84 && Math.abs(Math.cos(a)) < 0.36) continue;
+      const ring = i % 3;
+      const dist = 10.7 + ring * 2.2 + envRng() * 1.6;
       const px = Math.cos(a) * dist;
       const pz = Math.sin(a) * dist;
-      const h = 1.9 + envRng() * 1.4;
-      buildBosquePine(waterB, px, -0.80, pz, h);
-      if (i % 3 === 0) {
-        buildBerryBush(waterB, px + Math.cos(a + 0.4) * 1.1, -0.80, pz + Math.sin(a + 0.4) * 1.1, 0.85, i);
-      }
+      const h = 2.2 + envRng() * 1.45 + (sinA < 0 ? 0.5 : 0);
+      buildBosquePine(envB, px, -0.86, pz, h);
     }
-    for (const [gx, gz, rx, rz] of [[-12.5, -10.5, 2.3, 1.4], [12.8, -9.8, 2.5, 1.5], [-13.2, 8.8, 2.1, 1.4], [12.4, 9.6, 2.4, 1.5]]) {
-      buildGlacialPond(waterB, gx, -0.79, gz, rx, rz);
+    // 18 arbustos com bagas rubi ao redor da borda externa da lagoa
+    for (let i = 0; i < 18; i++) {
+      const a = (i / 18) * Math.PI * 2 + 0.16;
+      if (Math.sin(a) > 0.84 && Math.abs(Math.cos(a)) < 0.36) continue;
+      const dist = 10.6 + envRng() * 1.2;
+      buildBerryBush(envB, Math.cos(a) * dist, -0.82, Math.sin(a) * dist, 1.0 + envRng() * 0.25, i);
     }
-    const waterGeo = waterB.toGeometry();
-    const waterMat = createArenaMaterial({
-      bosqueTone: 1,
-      fogColor: '#b5c8d6',
-      fogNear: 34,
-      fogFar: 118,
-    });
-    this.waterMesh = new THREE.Mesh(waterGeo, waterMat);
-    this.ownedDisposables.push(waterGeo, waterMat);
+    // Fauna do Bosque ao redor do arquipélago
+    buildLowPolyDeer(envB, -7.2, -0.80, -10.8, 0.50, true);
+    buildLowPolyDeer(envB, 7.6, -0.80, -10.4, -0.45, false);
+    buildLowPolyFox(envB, -11.2, -0.80, -1.6, 1.15);
+    buildLowPolyFox(envB, 11.4, -0.80, 2.2, -1.25);
+    buildLowPolyOwl(envB, -10.8, -0.80, 4.4);
+    buildLowPolyOwl(envB, 10.8, -0.80, -4.8);
+    buildLowPolyRabbit(envB, -9.6, -0.80, 7.2, 0.9);
+    buildLowPolyRabbit(envB, 9.8, -0.80, 6.8, -1.0);
 
-    this.group.add(this.waterMesh, this.arcs);
+    const envGeo = envB.toGeometry();
+    const envMat = createArenaMaterial({ fogNear: 30, fogFar: 82 });
+    this.envMesh = new THREE.Mesh(envGeo, envMat);
+    this.ownedDisposables.push(envGeo, envMat);
+
+    this.group.add(this.envMesh, this.arcs);
   }
 
   private instanced(geo: THREE.BufferGeometry, mat: THREE.Material, max: number): THREE.InstancedMesh {
@@ -491,51 +490,36 @@ export class SocietyMapView {
     this.fires = [];
     this.particles = [];
 
-    // Lajes hexagonais com textura procedural nítida de pedra/metal MustacheAI + rejunte escuro
-    const topMat = createArenaMaterial({
-      slabMap: this.slabTex,
-      uvScale: 1.0,
-      useInstanceColor: true,
-      tintAll: true,
-      bosqueTone: 1,
-      fogColor: '#b5c8d6',
-      fogNear: 34,
-      fogFar: 120,
-    });
+    // Lajes hexagonais MustacheAI (`tex 2` com 4 rebites, chanfro e micro-riscos + rejunte escuro!)
+    const topMat = createArenaMaterial({ useInstanceColor: true, tintAll: true, fogNear: 30, fogFar: 82 });
     this.top = this.instanced(buildHexTopGeo(), topMat, n);
 
-    const sideMat = createArenaMaterial({
-      bosqueTone: 1,
-      fogColor: '#b5c8d6',
-      fogNear: 34,
-      fogFar: 120,
-    });
+    const sideMat = createArenaMaterial({ fogNear: 30, fogFar: 82 });
     this.side = this.instanced(buildHexBaseGeo(), sideMat, n);
 
-    // Fardos de trigo 3D low-poly no vale fértil + pinheiros 3-cones do Bosque + moinhos
-    const fieldMat = createArenaMaterial({ isActor: true, useInstanceColor: false, bosqueTone: 1, fogColor: '#b5c8d6', fogNear: 34, fogFar: 120 });
-    this.fields = this.instanced(buildWheatBaleGeometry(), fieldMat, n * 2);
+    // Caixotes ripados de suprimentos no vale fértil (`enlatados.mjs`) + pinheiros texturizados + moinhos
+    const fieldMat = createArenaMaterial({ isActor: true, useInstanceColor: false, fogNear: 30, fogFar: 82 });
+    this.fields = this.instanced(buildSupplyCrateGeometry(), fieldMat, n * 2);
 
-    const treeMat = createArenaMaterial({ bosqueTone: 1, fogColor: '#b5c8d6', fogNear: 34, fogFar: 120 });
+    const treeMat = createArenaMaterial({ fogNear: 30, fogFar: 82 });
     this.trees = this.instanced(buildSinglePineGeo(), treeMat, n * 3);
 
-    const millMat = createArenaMaterial({ isActor: true, useInstanceColor: true, tintAll: false, bosqueTone: 1, fogColor: '#b5c8d6', fogNear: 34, fogFar: 120 });
+    const millMat = createArenaMaterial({ isActor: true, useInstanceColor: true, tintAll: false, fogNear: 30, fogFar: 82 });
     this.windmills = this.instanced(buildWindmillGeometry(), millMat, n);
 
-    // Fronteiras arquitetônicas limpas entre territórios diferentes
     this.borders = this.instanced(
-      box(R * 0.94, 0.036, 0.075),
+      box(R * 0.94, 0.036, 0.075, -1),
       new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }),
       n * 6,
     );
     this.borderGlow = this.instanced(
-      box(R * 0.96, 0.012, 0.16),
-      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35, depthWrite: false, toneMapped: false }),
+      box(R * 0.96, 0.012, 0.16, -1),
+      new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.32, depthWrite: false, toneMapped: false }),
       n * 6,
     );
     this.foam = this.instanced(
       buildFrostEdgeGeo(),
-      createArenaMaterial({ bosqueTone: 1, fogColor: '#9eb4c4', fogNear: 34, fogFar: 120 }),
+      createArenaMaterial({ fogNear: 30, fogFar: 82 }),
       n * 6,
     );
 
@@ -543,8 +527,7 @@ export class SocietyMapView {
     this.tiles = map.cells.map((cell, i) => {
       const owner = state.owners[i];
       const isValley = i < valleyCount;
-      // Altura limpa e contínua (degrau sutil entre o vale e o planalto)
-      const hill = isValley ? 0.0 : 0.045;
+      const hill = isValley ? 0.0 : 0.04;
       return {
         cell,
         owner,
@@ -575,7 +558,7 @@ export class SocietyMapView {
             this.foam,
             foam++,
             t.cell.x + Math.cos(ang) * (INNER + 0.16),
-            -0.785,
+            -0.752,
             t.cell.z + Math.sin(ang) * (INNER + 0.16),
             Math.PI / 2 - ang,
             1.02,
@@ -653,28 +636,21 @@ export class SocietyMapView {
     const group = new THREE.Group();
     const color = vividTeamColor(soc.color);
     const monGeo = buildCapitalGeometry(soc.look, `#${color.getHexString()}`);
-    const monMat = createArenaMaterial({
-      isActor: true,
-      bosqueTone: 1,
-      fogColor: '#9eb4c4',
-      fogNear: 34,
-      fogFar: 120,
-    });
+    const monMat = createArenaMaterial({ isActor: true, fogNear: 28, fogFar: 78 });
     const monMesh = new THREE.Mesh(monGeo, monMat);
     monMesh.scale.setScalar(1.06);
     group.add(monMesh);
 
-    // Mastro e bandeira 3D low-poly da sociedade
     const poleB = new LowPolyBuilder();
-    poleB.taper([0.82, 0.0, 0.22], [0.82, 2.52, 0.22], 0.036, 0.026, [0.26, 0.31, 0.36], { sides: 6 });
-    poleB.prism(0.82, 2.52, 0.22, 0.075, 0.075, 0.015, 0.015, 0.14, [0.97, 0.79, 0.26], { sides: 6 });
+    poleB.taper([0.84, 0.0, 0.22], [0.84, 2.52, 0.22], 0.036, 0.026, [0.24, 0.29, 0.33], { tex: 1, sides: 6 });
+    poleB.prism(0.84, 2.52, 0.22, 0.075, 0.075, 0.015, 0.015, 0.14, [0.95, 0.78, 0.28], { tex: 1, sides: 6 });
     const poleMesh = new THREE.Mesh(poleB.toGeometry(), monMat);
 
     const clothGeo = () => new THREE.PlaneGeometry(0.76, 0.42, 8, 1).translate(0.38, 0, 0);
     const flag = new THREE.Mesh(clothGeo(), new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, toneMapped: false }));
-    flag.position.set(0.82, 2.26, 0.22);
+    flag.position.set(0.84, 2.26, 0.22);
     const lord = new THREE.Mesh(clothGeo(), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, toneMapped: false }));
-    lord.position.set(0.82, 1.76, 0.22);
+    lord.position.set(0.84, 1.76, 0.22);
     lord.visible = false;
 
     group.add(poleMesh, flag, lord);
@@ -718,7 +694,8 @@ export class SocietyMapView {
   private spot(i: number, spread = 0.56): [number, number, number] {
     const t = this.tiles[i];
     const a = this.random() * Math.PI * 2;
-    const r = Math.sqrt(this.random()) * spread;
+    const minR = Math.min(0.42, spread * 0.68);
+    const r = minR + this.random() * Math.max(0.08, spread - minR);
     return [t.cell.x + Math.cos(a) * r, t.height, t.cell.z + Math.sin(a) * r];
   }
 
@@ -734,11 +711,11 @@ export class SocietyMapView {
       const wear = clamp((1 - t.level / (t.valley ? 1.5 : 1)) * 1.1, 0, 1);
 
       if (this.lens === 'wealth') {
-        if (!soc) t.target.set('#506470');
+        if (!soc) t.target.set('#738b96');
         else {
           const gdp = soc.gdpPerCapita ?? 1.5;
           const rel = clamp((gdp - minGdp * 0.75) / (maxGdp - minGdp * 0.75), 0, 1);
-          t.target.set('#3a6ea8').lerp(C('#42c998'), clamp(rel * 1.45, 0, 1)).lerp(C('#f7cf48'), Math.max(0, (rel - 0.45) * 1.9));
+          t.target.set('#3a6ea8').lerp(C('#42c998'), clamp(rel * 1.45, 0, 1)).lerp(C('#f0c45d'), Math.max(0, (rel - 0.45) * 1.9));
         }
         return;
       }
@@ -751,7 +728,7 @@ export class SocietyMapView {
       }
 
       if (this.lens === 'power') {
-        if (!soc) t.target.set('#50626c');
+        if (!soc) t.target.set('#708892');
         else {
           const mil = clamp((soc.military ?? soc.soldiers * 6) / maxMil, 0, 1);
           const unrest = clamp(soc.unrest ?? 0, 0, 1);
@@ -760,11 +737,10 @@ export class SocietyMapView {
         return;
       }
 
-      // Lente padrão ('world'): laje limpa estilo MustacheAI Arena — cinza-azulado neutro no vale e cor forte nas facções!
       if (!soc) {
         t.target.copy(t.valley ? SLAB_VALLEY : SLAB_NEUTRAL);
       } else {
-        t.target.copy(arenaSlabTint(soc.color, 0.08));
+        t.target.copy(arenaSlabTint(soc.color, 0.10));
         t.target.lerp(SLAB_DRY, Math.max(hunger * 0.45, wear * 0.35));
       }
     });
@@ -784,7 +760,7 @@ export class SocietyMapView {
       t.level = state.levels[i] ?? 1;
       const soc = owner ? this.socs.get(owner) : undefined;
       const perTile = soc && soc.territory > 0 ? soc.population / soc.territory : 0;
-      const buildings = soc ? clamp(Math.round(perTile / 3.2), 1, 2) : 0;
+      const buildings = soc ? clamp(Math.round(perTile / 3.4), 1, 2) : 0;
       const tier: 1 | 2 | 3 | 4 = soc ? (soc.tech < 1.45 ? 1 : soc.tech < 2.4 ? 2 : soc.tech < 3.8 ? 3 : 4) : 1;
       if (tier !== t.tier && !instant && buildings > 0) t.grow = t.grow.map(() => this.time);
       t.tier = tier;
@@ -833,18 +809,18 @@ export class SocietyMapView {
       if (own.length === 0) return null;
       const t = this.tiles[own[0]];
       const a = t.coastAngles[0];
-      return new THREE.Vector3(t.cell.x + Math.cos(a) * (INNER + 0.82), -0.78, t.cell.z + Math.sin(a) * (INNER + 0.82));
+      return new THREE.Vector3(t.cell.x + Math.cos(a) * (INNER + 0.82), -0.75, t.cell.z + Math.sin(a) * (INNER + 0.82));
     };
     state.trades.forEach(([a, b], n) => {
       const from = center(a);
       const to = center(b);
       if (from && to && this.travellers.filter((t) => t.kind === 'cart').length < 8) {
-        this.travellers.push({ from, to, start: this.time + n * 0.2, dur: 4.4, color: C(this.socs.get(a)?.color ?? '#ffffff'), kind: 'cart' });
+        this.travellers.push({ from, to, start: this.time + n * 0.2, dur: 4.4, color: vividTeamColor(this.socs.get(a)?.color ?? '#ffffff'), kind: 'cart' });
       }
       const ca = coastNear(a);
       const cb = coastNear(b);
       if (ca && cb && this.travellers.filter((t) => t.kind === 'boat').length < 6) {
-        this.travellers.push({ from: ca, to: cb, start: this.time + 0.3 + n * 0.3, dur: 6.2, color: C(this.socs.get(a)?.color ?? '#ffffff'), kind: 'boat' });
+        this.travellers.push({ from: ca, to: cb, start: this.time + 0.3 + n * 0.3, dur: 6.2, color: vividTeamColor(this.socs.get(a)?.color ?? '#ffffff'), kind: 'boat' });
       }
     });
     for (const mv of state.migrations) {
@@ -859,7 +835,7 @@ export class SocietyMapView {
           to: new THREE.Vector3(...this.spot(b, 0.38)),
           start: this.time + this.random() * 0.7,
           dur: 2.5,
-          color: C(this.socs.get(mv.from)?.color ?? '#ffffff'),
+          color: vividTeamColor(this.socs.get(mv.from)?.color ?? '#ffffff'),
           kind: 'migrant',
         });
       }
@@ -867,18 +843,16 @@ export class SocietyMapView {
   }
 
   private pickArch(soc: MapSociety): CharacterArchetype {
-    if ((soc.unrest ?? 0) > 0.25 && this.random() < 0.32) return 'rebel';
-    if (this.random() < 0.22) return 'supervisor';
+    if (this.random() < 0.25) return 'supervisor';
     return archetypeForSociety(soc.look);
   }
 
   private syncPeople(instant: boolean): void {
     const total = [...this.socs.values()].reduce((s, x) => s + x.population, 0);
-    // Menos bonequinhos, porém MAIORES e 100% legíveis estilo MustacheAI!
     const scale = Math.min(0.18, MAX_PEOPLE / Math.max(1, total));
     for (const soc of this.socs.values()) {
       const own = this.tilesOf(soc.id);
-      const want = own.length === 0 ? 0 : clamp(Math.round(soc.population * scale), 3, 14);
+      const want = own.length === 0 ? 0 : clamp(Math.round(soc.population * scale), 3, 12);
       let mine = this.walkers.filter((w) => w.soc === soc.id);
       if (mine.length > want) {
         const drop = new Set(mine.slice(want));
@@ -913,15 +887,10 @@ export class SocietyMapView {
     this.walkers = this.walkers.filter((w) => this.socs.has(w.soc));
   }
 
-  private route(w: Walker, own: number[], soc?: MapSociety): void {
-    const cap = soc ? this.capitals.get(soc.id) : undefined;
-    if (w.arch === 'rebel' && cap !== undefined && this.random() < 0.7) {
-      w.tile = cap;
-    } else {
-      w.tile = own[Math.floor(this.random() * own.length)];
-    }
-    const [ax, y, az] = this.spot(w.tile, 0.62);
-    const [bx, , bz] = this.spot(w.tile, 0.62);
+  private route(w: Walker, own: number[], _soc?: MapSociety): void {
+    w.tile = own[Math.floor(this.random() * own.length)];
+    const [ax, y, az] = this.spot(w.tile, 0.60);
+    const [bx, , bz] = this.spot(w.tile, 0.60);
     Object.assign(w, { ax, az, bx, bz, y });
   }
 
@@ -929,7 +898,7 @@ export class SocietyMapView {
     const state = this.state!;
     for (const soc of this.socs.values()) {
       const own = this.tilesOf(soc.id);
-      const want = own.length === 0 ? 0 : Math.min(10, Math.ceil(soc.soldiers * 0.7));
+      const want = own.length === 0 ? 0 : Math.min(8, Math.ceil(soc.soldiers * 0.7));
       let mine = this.soldiers.filter((s) => s.soc === soc.id);
       if (mine.length > want) {
         const drop = new Set(mine.slice(want));
@@ -1081,15 +1050,17 @@ export class SocietyMapView {
       mesh.setColorAt(idx, color);
     };
 
-    const [hx, hy, hz] = pool.rig.hipPivot;
-    setPart(pool.leftLeg, -hx, hy, hz, stride * 0.65);
-    setPart(pool.rightLeg, hx, hy, hz, -stride * 0.65);
+    if (pool.rig.hasLegs) {
+      const [hx, hy, hz] = pool.rig.hipPivot;
+      setPart(pool.leftLeg, -hx, hy, hz, stride * 0.62);
+      setPart(pool.rightLeg, hx, hy, hz, -stride * 0.62);
+    }
 
     const [shx, shy, shz] = pool.rig.shoulderPivot;
-    setPart(pool.leftArm, -shx, shy, shz, -stride * 0.45 - armRaise * 0.65);
-    setPart(pool.rightArm, shx, shy, shz, stride * 0.45 - armRaise * 1.25);
+    if (arch !== 'slime') setPart(pool.leftArm, -shx, shy, shz, -stride * 0.42 - armRaise * 0.6);
+    setPart(pool.rightArm, shx, shy, shz, stride * 0.42 - armRaise * 1.2);
 
-    pushShadow(x + 0.06, y, z - 0.05, scale * 1.35);
+    pushShadow(x + 0.08, y, z - 0.06, scale * 1.32);
   }
 
   public update(dt: number): void {
@@ -1112,7 +1083,7 @@ export class SocietyMapView {
 
     const pushShadow = (x: number, y: number, z: number, radius: number) => {
       if (shadows >= MAX_SHADOWS) return;
-      this.place(this.shadowDiscs, shadows++, x, y + 0.014, z, 0, radius, 1, radius * 0.85);
+      this.place(this.shadowDiscs, shadows++, x, y + 0.015, z, 0, radius, 1, radius * 0.86);
     };
 
     this.tiles.forEach((t, i) => {
@@ -1127,34 +1098,32 @@ export class SocietyMapView {
       const soc = t.owner ? this.socs.get(t.owner) : undefined;
       const cap = soc ? this.capitals.get(soc.id) === i : false;
 
-      // Fardos de trigo 3D low-poly limpos no vale fértil livre (sinalizam visualmente a riqueza central)
+      // Paletes e caixotes ripados estilo Enlatados no vale fértil livre
       if (t.valley && !t.owner && fields < this.tiles.length * 2 && i % 2 === 0) {
         const a = (t.fieldAngle * Math.PI) / 3 + 0.4;
         const fx = t.cell.x + Math.cos(a) * 0.22;
         const fz = t.cell.z + Math.sin(a) * 0.22;
-        this.place(this.fields, fields, fx, top + 0.006, fz, a, 0.95);
-        this.fields.setColorAt(fields++, WHITE);
+        this.place(this.fields, fields++, fx, top + 0.005, fz, a, 0.92);
         pushShadow(fx + 0.05, top, fz - 0.04, 0.56);
       }
 
-      // Pinheiros 3-cones com neve nas bordas litorâneas livres (identidade Bosque da Vigília sem poluir o tabuleiro)
       if (!cap && t.coastAngles.length > 0 && trees < this.tiles.length * 3 && i % 2 === 1) {
         const a = t.coastAngles[0];
         const tx = t.cell.x + Math.cos(a) * 0.62;
         const tz = t.cell.z + Math.sin(a) * 0.62;
         const sc = 0.72 + ((i * 11) % 5) * 0.08;
-        this.place(this.trees, trees++, tx, top + 0.005, tz, i * 0.7, sc);
+        this.place(this.trees, trees++, tx, top + 0.004, tz, i * 0.7, sc);
         pushShadow(tx + 0.05, top, tz - 0.04, sc * 0.55);
       }
 
       if (soc) {
         const atWar = soc.atWarWith.length > 0;
-        const borderColor = this.col.set(soc.color);
+        const teamCol = vividTeamColor(soc.color);
+        const borderColor = this.col.copy(teamCol);
         if (this.lens === 'power' && atWar) {
           borderColor.lerp(C('#ff6854'), (0.5 + 0.5 * Math.sin(time * 6)) * 0.55);
         }
 
-        // Fronteira arquitetônica limpa APENAS entre territórios diferentes
         DIRS.forEach(([dq, dr]) => {
           const q = t.cell.q + dq;
           const r = t.cell.r + dr;
@@ -1169,27 +1138,23 @@ export class SocietyMapView {
           this.borderGlow.setColorAt(borders++, borderColor);
         });
 
-        // Veleiros 3D low-poly na costa das cidades
-        const teamCol = vividTeamColor(soc.color);
         if (t.coastAngles.length > 0 && (cap || i % 4 === 0) && boats < MAX_BOATS - 6) {
           const cAng = t.coastAngles[0];
           const bx = t.cell.x + Math.cos(cAng) * (INNER + 0.84);
           const bz = t.cell.z + Math.sin(cAng) * (INNER + 0.84);
-          this.place(this.boatMesh, boats, bx, -0.76 + Math.sin(time * 2 + i) * 0.02, bz, cAng + Math.PI / 2, 0.92);
+          this.place(this.boatMesh, boats, bx, -0.75 + Math.sin(time * 2 + i) * 0.02, bz, cAng + Math.PI / 2, 0.92);
           this.boatMesh.setColorAt(boats++, teamCol);
         }
 
-        // Moinho 3D low-poly em parcelas selecionadas
         if (t.hasWindmill && !cap && mills < this.tiles.length) {
           const ma = ((t.fieldAngle + 3) * Math.PI) / 3;
           const mx = t.cell.x + Math.cos(ma) * 0.44;
           const mz = t.cell.z + Math.sin(ma) * 0.44;
-          this.place(this.windmills, mills, mx, top + 0.005, mz, ma, 0.95);
+          this.place(this.windmills, mills, mx, top + 0.005, mz, ma, 0.94);
           this.windmills.setColorAt(mills++, teamCol);
           pushShadow(mx + 0.05, top, mz - 0.04, 0.58);
         }
 
-        // Edifícios 3D low-poly limpos (1-2 por parcela: silhuetas limpas, zero poluição visual!)
         const slots = cap ? 0 : Math.min(2, t.buildings);
         for (let k = 0; k < slots; k++) {
           const a = ((t.fieldAngle + 1 + k * 3) * Math.PI) / 3 + 0.25;
@@ -1216,7 +1181,6 @@ export class SocietyMapView {
 
     this.fields.count = fields;
     this.fields.instanceMatrix.needsUpdate = true;
-    if (this.fields.instanceColor) this.fields.instanceColor.needsUpdate = true;
 
     this.trees.count = trees;
     this.trees.instanceMatrix.needsUpdate = true;
@@ -1238,7 +1202,6 @@ export class SocietyMapView {
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
     }
 
-    // Capitais monumentais + bandeiras ondulando
     for (const soc of this.socs.values()) {
       const cap = this.capitals.get(soc.id);
       if (cap === undefined) continue;
@@ -1253,11 +1216,10 @@ export class SocietyMapView {
       pos.needsUpdate = true;
       const overlord = soc.overlord ? this.socs.get(soc.overlord) : undefined;
       l.lord.visible = Boolean(overlord);
-      if (overlord) (l.lord.material as THREE.MeshBasicMaterial).color.set(overlord.color);
+      if (overlord) (l.lord.material as THREE.MeshBasicMaterial).color.copy(vividTeamColor(overlord.color));
       pushShadow(t.cell.x + 0.12, t.height + t.y, t.cell.z - 0.10, 2.25);
     }
 
-    // Cidadãos articulados estilo MustacheAI (grandes e 100% reconhecíveis!)
     for (const w of this.walkers) {
       const soc = this.socs.get(w.soc);
       if (!soc) continue;
@@ -1270,11 +1232,9 @@ export class SocietyMapView {
       const yaw = Math.atan2(vx, vz);
       const stride = Math.sin(time * 9 + w.phase);
       const hop = Math.abs(stride) * 0.06;
-      const raise = w.arch === 'rebel' ? 0.6 + Math.sin(time * 10 + w.phase) * 0.25 : 0;
-      this.pushActor(w.arch, x, w.y + hop + 0.006, z, yaw, 0.48 * w.scale, stride, raise, vividTeamColor(soc.color), pushShadow);
+      this.pushActor(w.arch, x, w.y + hop + 0.006, z, yaw, 0.50 * w.scale, stride, 0, vividTeamColor(soc.color), pushShadow);
     }
 
-    // Soldados de elmo e machado (arquétipo `brute` do MustacheAI)
     for (const s of this.soldiers) {
       const soc = this.socs.get(s.soc);
       if (!soc) continue;
@@ -1287,11 +1247,10 @@ export class SocietyMapView {
       const inBattle = soc.atWarWith.length > 0 && !moving;
       const yaw = moving ? Math.atan2(dx, dz) : 0;
       const stride = moving ? Math.sin(time * 12 + s.phase) : 0;
-      const raise = inBattle ? 0.8 + Math.sin(time * 14 + s.phase) * 0.35 : 0.15;
-      this.pushActor('brute', s.x, s.y + Math.abs(stride) * 0.07 + 0.006, s.z, yaw, 0.52, stride, raise, vividTeamColor(soc.color), pushShadow);
+      const raise = inBattle ? 0.75 + Math.sin(time * 14 + s.phase) * 0.35 : 0.1;
+      this.pushActor('fighter', s.x, s.y + Math.abs(stride) * 0.07 + 0.006, s.z, yaw, 0.54, stride, raise, vividTeamColor(soc.color), pushShadow);
     }
 
-    // Viajantes (carroças comerciais, barcos de rota e migrantes)
     this.travellers = this.travellers.filter((tr) => time < tr.start + tr.dur);
     for (const tr of this.travellers) {
       if (time < tr.start) continue;
@@ -1300,7 +1259,7 @@ export class SocietyMapView {
       const z = tr.from.z + (tr.to.z - tr.from.z) * p;
       const yaw = Math.atan2(tr.to.x - tr.from.x, tr.to.z - tr.from.z);
       if (tr.kind === 'boat' && boats < MAX_BOATS) {
-        this.place(this.boatMesh, boats, x, -0.78 + Math.sin(time * 2.5 + p * 6) * 0.02, z, yaw, 0.94);
+        this.place(this.boatMesh, boats, x, -0.75 + Math.sin(time * 2.5 + p * 6) * 0.02, z, yaw, 0.94);
         this.boatMesh.setColorAt(boats++, tr.color);
       } else if (tr.kind === 'cart' && carts < MAX_CARTS) {
         const y = tr.from.y + (tr.to.y - tr.from.y) * p + 0.01;
@@ -1309,26 +1268,30 @@ export class SocietyMapView {
         pushShadow(x + 0.05, y, z - 0.04, 0.56);
       } else if (tr.kind === 'migrant') {
         const y = tr.from.y + (tr.to.y - tr.from.y) * p + Math.abs(Math.sin(p * Math.PI * 10)) * 0.06;
-        this.pushActor('miner', x, y + 0.006, z, yaw, 0.38, Math.sin(p * Math.PI * 10), 0, tr.color, pushShadow);
+        this.pushActor('miner', x, y + 0.006, z, yaw, 0.42, Math.sin(p * Math.PI * 10), 0, tr.color, pushShadow);
       }
     }
 
-    for (const pool of this.actorPools.values()) {
+    for (const [arch, pool] of this.actorPools) {
       pool.body.count = pool.count;
-      pool.leftLeg.count = pool.count;
-      pool.rightLeg.count = pool.count;
-      pool.leftArm.count = pool.count;
+      pool.leftLeg.count = pool.rig.hasLegs ? pool.count : 0;
+      pool.rightLeg.count = pool.rig.hasLegs ? pool.count : 0;
+      pool.leftArm.count = arch === 'slime' ? 0 : pool.count;
       pool.rightArm.count = pool.count;
       if (pool.count > 0) {
         pool.body.instanceMatrix.needsUpdate = true;
-        pool.leftLeg.instanceMatrix.needsUpdate = true;
-        pool.rightLeg.instanceMatrix.needsUpdate = true;
-        pool.leftArm.instanceMatrix.needsUpdate = true;
-        pool.rightArm.instanceMatrix.needsUpdate = true;
         if (pool.body.instanceColor) pool.body.instanceColor.needsUpdate = true;
-        if (pool.leftLeg.instanceColor) pool.leftLeg.instanceColor.needsUpdate = true;
-        if (pool.rightLeg.instanceColor) pool.rightLeg.instanceColor.needsUpdate = true;
-        if (pool.leftArm.instanceColor) pool.leftArm.instanceColor.needsUpdate = true;
+        if (pool.rig.hasLegs) {
+          pool.leftLeg.instanceMatrix.needsUpdate = true;
+          pool.rightLeg.instanceMatrix.needsUpdate = true;
+          if (pool.leftLeg.instanceColor) pool.leftLeg.instanceColor.needsUpdate = true;
+          if (pool.rightLeg.instanceColor) pool.rightLeg.instanceColor.needsUpdate = true;
+        }
+        if (arch !== 'slime') {
+          pool.leftArm.instanceMatrix.needsUpdate = true;
+          if (pool.leftArm.instanceColor) pool.leftArm.instanceColor.needsUpdate = true;
+        }
+        pool.rightArm.instanceMatrix.needsUpdate = true;
         if (pool.rightArm.instanceColor) pool.rightArm.instanceColor.needsUpdate = true;
       }
     }
@@ -1344,7 +1307,6 @@ export class SocietyMapView {
     this.shadowDiscs.count = shadows;
     this.shadowDiscs.instanceMatrix.needsUpdate = true;
 
-    // Efeitos geométricos limpos para batalhas e revoltas
     this.battleZones = this.battleZones.filter((b) => time < b.until);
     for (const b of this.battleZones) {
       if (this.random() < dt * 16) {

@@ -23,6 +23,7 @@ import {
 } from './creatureFactory';
 import { createIslandDiorama, type IslandBundle } from './island';
 import { createProceduralTextures, type TextureBundle } from './textures';
+import { SHARED_ARENA_RES } from './arenaStyle';
 
 /** overview = ilha (câmera livre), top = vista de cima, closeup = um encontro, cinema = órbita, follow = segue um agente. */
 export type CameraMode = 'overview' | 'closeup' | 'top' | 'cinema' | 'follow';
@@ -163,13 +164,13 @@ export class World3DController {
   private society: SocietyMapView | null = null;
   private societyLights: THREE.Object3D[] = [];
   private islandLights: THREE.Object3D[] = [];
-  private islandBackground: THREE.Scene['background'] = null;
   private insetRight = 0;
   private insetCheck = 0;
 
   private cameraMode: CameraMode = 'overview';
-  private desiredCamPos = new THREE.Vector3(1.2, 23.5, 25.5);
-  private desiredTarget = new THREE.Vector3(0, -0.4, 0.4);
+  // Câmera oblíqua ~50° 1:1 com o MustacheAI Arena (DIR-01): preenche 100% da tela sem faixa de céu vazio
+  private desiredCamPos = new THREE.Vector3(1.1, 21.0, 17.8);
+  private desiredTarget = new THREE.Vector3(0, -0.3, 0.3);
   private isTransitioningCamera = false;
   private cinemaAngle = 0;
   private cinemaTime = 0;
@@ -225,8 +226,10 @@ export class World3DController {
 
     this.scene = new THREE.Scene();
     this.textures = createProceduralTextures();
-    this.scene.background = new THREE.Color('#afc3d2');
+    // Cor de fundo escura do Bosque da Vigília (gl.clearColor 0.045, 0.068, 0.075)
+    this.scene.background = new THREE.Color('#0c1113');
     this.scene.fog = null;
+    SHARED_ARENA_RES.value.set(width * Math.min(window.devicePixelRatio || 1, 2), height * Math.min(window.devicePixelRatio || 1, 2));
 
     this.camera = new THREE.PerspectiveCamera(38, width / height, 0.25, 220);
     this.camera.position.copy(this.desiredCamPos);
@@ -265,7 +268,6 @@ export class World3DController {
     rim.position.set(-16, 11, -18);
     this.scene.add(rim);
     this.islandLights = [hemi, sun, rim];
-    this.islandBackground = this.scene.background;
 
     this.island = createIslandDiorama(this.textures);
     this.scene.add(this.island.group);
@@ -360,6 +362,8 @@ export class World3DController {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
+    const dpr = this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : Math.min(window.devicePixelRatio || 1, 2);
+    SHARED_ARENA_RES.value.set(w * dpr, h * dpr);
     this.applyInsets();
     if (this.onSocietyMap && (this.cameraMode === 'overview' || this.cameraMode === 'top')) {
       this.setCameraMode(this.cameraMode);
@@ -386,8 +390,8 @@ export class World3DController {
     const h = Math.max(240, this.container.clientHeight);
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const r = this.society?.radius ?? 9;
-    const byWidth = (r * 1.02) / (tan * (w / h));
-    const byHeight = (r * 0.96) / tan;
+    const byWidth = (r * 1.12) / (tan * (w / h));
+    const byHeight = (r * 1.08) / tan;
     return Math.max(byWidth, byHeight);
   }
 
@@ -409,7 +413,7 @@ export class World3DController {
     this.ringInst.visible = !on;
     this.convictionRings.visible = !on;
     if (on) this.leaderMarker.visible = false;
-    this.scene.background = on ? new THREE.Color('#afc3d2') : this.islandBackground;
+    this.scene.background = new THREE.Color('#0c1113');
     this.scene.fog = null;
     this.renderer.toneMapping = THREE.NoToneMapping;
     this.renderer.toneMappingExposure = 1.0;
@@ -525,8 +529,8 @@ export class World3DController {
       const d = this.societyDistance();
       const portrait = this.container.clientWidth < this.container.clientHeight;
       if (mode === 'overview') {
-        this.desiredTarget.set(0, -0.4, portrait ? 0 : 0.4);
-        this.desiredCamPos.set(d * 0.06, d * (portrait ? 0.88 : 0.78), d * (portrait ? 0.56 : 0.66));
+        this.desiredTarget.set(0, -0.2, portrait ? 0 : -0.35);
+        this.desiredCamPos.set(d * 0.05, d * (portrait ? 0.90 : 0.86), d * (portrait ? 0.52 : 0.62));
         this.isTransitioningCamera = true;
         return;
       }
@@ -542,8 +546,8 @@ export class World3DController {
       }
     }
     if (mode === 'overview') {
-      this.desiredCamPos.set(1.2, 23.5, 25.5);
-      this.desiredTarget.set(0, -0.4, 0.4);
+      this.desiredCamPos.set(1.1, 21.0, 17.8);
+      this.desiredTarget.set(0, -0.3, 0.3);
       this.isTransitioningCamera = true;
     } else if (mode === 'top') {
       this.desiredCamPos.set(0, 35, 3.6);
@@ -616,11 +620,7 @@ export class World3DController {
   }
 
   private perimeterPosition(index: number, total: number): THREE.Vector3 {
-    const angle = (index / Math.max(1, total)) * Math.PI * 2;
-    const r = this.island.radius - 1.65;
-    const x = Math.cos(angle) * r;
-    const z = Math.sin(angle) * r;
-    return new THREE.Vector3(x, this.island.getGroundY(x, z), z);
+    return this.island.perimeterPosition(index, total);
   }
 
   private computeWealthScales(agents: AgentState[]): Map<number, number> {

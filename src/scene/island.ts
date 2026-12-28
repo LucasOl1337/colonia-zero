@@ -1,10 +1,12 @@
 /**
- * Arena arquitetônica 3D low-poly para os cenários da Ilha (Cooperação, Economia, Domínio, Debate, Política)
- * seguindo fielmente a direção visual MustacheAI Arena / Bosque da Vigília (DIR-05):
- *  - Entorno frio e dessaturado (clareira nevada, lagoas congeladas, pinheiros em 3 cones com neve,
- *    arbustos com bagas rubi, cervos, raposas e corujas low-poly).
- *  - Palco central em lajes arquitetônicas cinza-azuladas com rejunte escuro, rebites e borda de pedra.
- *  - Pontos de encontro em 3D low-poly limpo (pães, baús de ouro, lajes de domínio, púlpitos e palácio cívico).
+ * Arena 1:1 no padrão MustacheAI · Bosque da Vigília (DIR-05), adaptada para os cenários
+ * da Ilha do Colônia Zero (Cooperação, Economia, Domínio, Debate, Política):
+ *  - Tabuleiro retangular unificado de 15 × 11 lajes chanfradas reais (`1,412 × 0,12 × 1,412`,
+ *    passo `1,44`, rejunte escuro entre cada casa, atlas alternado `tex 2` / `tex 3`), apoiado
+ *    em dupla borda de pedra e gelo (`borda` + `gelo`), SEM caixas cinzas soltas por cima.
+ *  - Entorno denso 100% de ponta a ponta da tela (zero céu vazio): clareira nevada, manchas de
+ *    gelo texturizadas (`tex 3`), 8 lagoas congeladas, 64+ pinheiros 3-cones texturizados (`tex 7` + `tex 3`),
+ *    22 arbustos com bagas rubi, cervos, raposas, corujas no toco e coelhos!
  */
 import * as THREE from 'three';
 import type { ScenarioId } from '../engine/types';
@@ -19,10 +21,12 @@ import {
   buildLowPolyDeer,
   buildLowPolyFox,
   buildLowPolyOwl,
+  buildLowPolyRabbit,
+  buildSnowPatch,
   createArenaMaterial,
-  createArenaSlabTexture,
   createContactShadowDiscGeo,
   createContactShadowMaterial,
+  vividTeamColor,
   type RGB,
 } from './arenaStyle';
 
@@ -37,6 +41,7 @@ export interface FoodSpotVisual {
   baseScaleLeft: number;
   baseScaleRight: number;
   flag?: SpotFlagState;
+  tileIndices: number[];
 }
 
 export interface IslandBundle {
@@ -45,6 +50,7 @@ export interface IslandBundle {
   spots: FoodSpotVisual[];
   centerAnchor: THREE.Vector3;
   getGroundY: (x: number, z: number) => number;
+  perimeterPosition: (index: number, total: number) => THREE.Vector3;
   rebuildSpots: (count: number, scenario: ScenarioId) => void;
   setSpotItemPose: (
     spotIndex: number,
@@ -65,7 +71,17 @@ export interface IslandBundle {
 }
 
 export const NEUTRAL_OWNER_COLOR = '#6b8594';
+const COLS = 15;
+const ROWS = 11;
+const PASSO = 1.44;
+const BOARD_W = COLS * PASSO; // 21.6
+const BOARD_D = ROWS * PASSO; // 15.84
+const TOTAL_TILES = COLS * ROWS;
 const MAX_SPOTS = 80;
+
+function tileWorld(gx: number, gz: number): [number, number] {
+  return [(gx - (COLS - 1) / 2) * PASSO, (gz - (ROWS - 1) / 2) * PASSO];
+}
 
 function detRand(seed: number): number {
   let n = Math.imul(seed ^ 0x9e3779b9, 0x85ebca6b);
@@ -73,33 +89,37 @@ function detRand(seed: number): number {
   return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
 }
 
-/** Distribui N pontos de encontro com folga regular dentro da arena (espiral áurea de Vogel). */
-export function computeSpotPositions(count: number, maxRadius: number, innerRadius = 0): THREE.Vector3[] {
-  const positions: THREE.Vector3[] = [];
-  const goldenAngle = Math.PI * (3 - Math.sqrt(5));
-  const inner2 = innerRadius * innerRadius;
-  const span = Math.max(0, maxRadius * maxRadius - inner2);
-  for (let i = 0; i < count; i++) {
-    const r = Math.sqrt(inner2 + span * ((i + 0.65) / count));
-    const theta = i * goldenAngle;
-    positions.push(new THREE.Vector3(Math.cos(theta) * r, 0, Math.sin(theta) * r));
+/** Mantém assinatura exportada para compatibilidade; distribui pontos centralizados nas casas reais da arena. */
+export function computeSpotPositions(count: number, _maxRadius: number, innerRadius = 0): THREE.Vector3[] {
+  const candidates: Array<{ x: number; z: number; gx: number; gz: number }> = [];
+  for (let gz = 1; gz < ROWS - 1; gz++) {
+    for (let gx = 1; gx < COLS - 1; gx++) {
+      const [x, z] = tileWorld(gx, gz);
+      if (innerRadius > 0 && Math.hypot(x, z) < innerRadius) continue;
+      candidates.push({ x, z, gx, gz });
+    }
   }
-  return positions;
+  const n = Math.min(candidates.length, Math.max(1, count));
+  const out: THREE.Vector3[] = [];
+  const step = candidates.length / n;
+  for (let i = 0; i < n; i++) {
+    const c = candidates[Math.min(candidates.length - 1, Math.floor((i + 0.5) * step))];
+    out.push(new THREE.Vector3(c.x, 0.006, c.z));
+  }
+  return out;
 }
 
-// ---------------- Geometrias 3D Low-Poly dos Pontos de Encontro ----------------
-
-function buildSpotSlabGeo(): THREE.BufferGeometry {
+/** Laje individual 1:1 do MustacheAI (`1,412 × 0,12 × 1,412`), camada `tex 2` ou `tex 3`. */
+function buildTileSlabGeo(texLayer: 2 | 3): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  const white: RGB = [1, 1, 1];
-  b.box(0, 0.0, 0, 1.84, 0.08, 1.84, white);
+  b.box(0, -0.115, 0, 1.412, 0.12, 1.412, [1, 1, 1], { tex: texLayer });
   return b.toGeometry();
 }
 
-function buildSpotRimGeo(): THREE.BufferGeometry {
+/** Barra indicadora frontal da laje conquistada (1:1 de `render.mjs`: `0,58 × 0,008 × 0,058` em `z + 0,52`). */
+function buildTileBarGeo(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  const dark: RGB = [0.16, 0.22, 0.27];
-  b.box(0, 0.0, 0, 2.02, 0.06, 2.02, dark);
+  b.box(0, 0.008, 0.52, 0.58, 0.012, 0.068, [1, 1, 1], { tex: 0, team: 1 });
   return b.toGeometry();
 }
 
@@ -108,224 +128,234 @@ function buildBreadLoafGeo(): THREE.BufferGeometry {
   const crust: RGB = [0.89, 0.61, 0.24];
   const top: RGB = [0.96, 0.78, 0.42];
   const score: RGB = [0.68, 0.42, 0.14];
-  b.prism(0, 0.0, 0, 0.26, 0.16, 0.22, 0.13, 0.18, crust, { sides: 6 });
-  b.prism(0, 0.18, 0, 0.22, 0.13, 0.12, 0.08, 0.07, top, { sides: 6 });
-  b.box(-0.06, 0.23, 0, 0.03, 0.03, 0.14, score);
-  b.box(0.06, 0.23, 0, 0.03, 0.03, 0.14, score);
+  const tray: RGB = [0.45, 0.34, 0.24];
+  b.box(0, 0.0, 0, 0.56, 0.04, 0.38, tray, { tex: 1 });
+  b.prism(0, 0.04, 0, 0.25, 0.16, 0.21, 0.13, 0.18, crust, { tex: 9, sides: 6 });
+  b.prism(0, 0.22, 0, 0.21, 0.13, 0.12, 0.08, 0.07, top, { tex: 9, sides: 6 });
+  b.box(-0.06, 0.27, 0, 0.03, 0.03, 0.14, score, { tex: 9 });
+  b.box(0.06, 0.27, 0, 0.03, 0.03, 0.14, score, { tex: 9 });
   return b.toGeometry();
 }
 
 function buildGoldChestGeo(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  const wood: RGB = [0.54, 0.34, 0.18];
   const iron: RGB = [0.24, 0.28, 0.32];
-  const gold: RGB = [0.99, 0.80, 0.26];
-  b.box(0, 0.0, 0, 0.50, 0.28, 0.34, wood);
-  b.box(0, 0.04, 0, 0.53, 0.05, 0.36, iron);
-  b.box(0, 0.22, 0, 0.53, 0.05, 0.36, iron);
-  b.box(0, 0.18, 0.18, 0.10, 0.10, 0.04, gold);
-  // Barras de ouro empilhadas por cima
-  b.prism(-0.10, 0.28, 0, 0.11, 0.09, 0.08, 0.07, 0.12, gold, { sides: 4, rotY: Math.PI / 4 });
-  b.prism(0.10, 0.28, 0.02, 0.11, 0.09, 0.08, 0.07, 0.14, gold, { sides: 4, rotY: Math.PI / 4 });
-  b.prism(0.0, 0.36, -0.02, 0.10, 0.08, 0.07, 0.06, 0.11, gold, { sides: 4, rotY: Math.PI / 4 });
+  const gold: RGB = [0.98, 0.80, 0.26];
+  b.crate(0, 0.0, 0, 0.52, 0.38, 0.28, true);
+  b.box(0, 0.16, 0.19, 0.10, 0.10, 0.04, iron, { tex: 1 });
+  b.prism(-0.10, 0.22, 0, 0.11, 0.09, 0.08, 0.07, 0.14, gold, { tex: 1, sides: 4, rotY: Math.PI / 4 });
+  b.prism(0.10, 0.22, 0.02, 0.11, 0.09, 0.08, 0.07, 0.16, gold, { tex: 1, sides: 4, rotY: Math.PI / 4 });
+  b.prism(0.0, 0.32, -0.02, 0.10, 0.08, 0.07, 0.06, 0.12, gold, { tex: 1, sides: 4, rotY: Math.PI / 4 });
   return b.toGeometry();
 }
 
 function buildPodiumGeo(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  const stone: RGB = [0.76, 0.78, 0.80];
-  const dark: RGB = [0.24, 0.30, 0.36];
-  const gold: RGB = [0.96, 0.78, 0.28];
-  b.box(0, 0.0, 0, 0.62, 0.14, 0.52, dark);
-  b.box(0, 0.14, 0, 0.44, 0.56, 0.36, stone);
-  b.box(0, 0.70, 0.02, 0.56, 0.09, 0.44, dark);
-  b.taper([0, 0.78, 0.10], [0, 0.96, 0.14], 0.022, 0.022, dark, { sides: 5 });
-  b.box(0, 0.96, 0.15, 0.08, 0.08, 0.08, gold);
+  const stone: RGB = [0.74, 0.77, 0.78];
+  const iron: RGB = [0.24, 0.30, 0.35];
+  const amber: RGB = [0.96, 0.62, 0.28];
+  b.box(0, 0.0, 0, 0.66, 0.14, 0.54, iron, { tex: 1 });
+  b.box(0, 0.14, 0, 0.46, 0.58, 0.38, stone, { tex: 2 });
+  b.box(0, 0.72, 0.02, 0.58, 0.09, 0.46, iron, { tex: 1 });
+  b.taper([0, 0.80, 0.10], [0, 0.98, 0.14], 0.024, 0.024, iron, { tex: 1, sides: 5 });
+  b.box(0, 0.98, 0.15, 0.09, 0.09, 0.09, amber, { tex: 8.30 });
   return b.toGeometry();
 }
 
 function buildFlagPoleGeo(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  const iron: RGB = [0.28, 0.34, 0.39];
-  const gold: RGB = [0.98, 0.79, 0.28];
-  b.prism(0, 0.0, 0, 0.22, 0.22, 0.16, 0.16, 0.14, iron, { sides: 6 });
-  b.taper([0, 0.14, 0], [0, 1.56, 0], 0.042, 0.032, iron, { sides: 6 });
-  b.prism(0, 1.56, 0, 0.09, 0.09, 0.02, 0.02, 0.14, gold, { sides: 6 });
+  const iron: RGB = [0.26, 0.31, 0.36];
+  const gold: RGB = [0.96, 0.78, 0.28];
+  b.prism(0, 0.0, 0, 0.20, 0.20, 0.14, 0.14, 0.12, iron, { tex: 1, sides: 6 });
+  b.taper([0, 0.12, 0], [0, 1.50, 0], 0.04, 0.03, iron, { tex: 1, sides: 6 });
+  b.prism(0, 1.50, 0, 0.08, 0.08, 0.02, 0.02, 0.13, gold, { tex: 1, sides: 6 });
   return b.toGeometry();
 }
 
 function buildFlagClothGeo(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  const white: RGB = [1, 1, 1];
-  b.box(0.36, 1.12, 0, 0.72, 0.40, 0.05, white, { team: 1 });
+  b.box(0.34, 1.08, 0, 0.68, 0.38, 0.05, [1, 1, 1], { tex: 9, team: 1 });
   return b.toGeometry();
 }
 
 export function createIslandDiorama(_textures: TextureBundle): IslandBundle {
-  const radius = 14.5;
+  const radius = 11.5;
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  const getGroundY = (_x: number, _z: number): number => 0.02;
+  const getGroundY = (_x: number, _z: number): number => 0.008;
 
-  // Textura procedural nítida de laje (64×64 Nearest + mipmap, padrão MustacheAI)
-  const slabTex = createArenaSlabTexture(31125);
-  disposables.push(slabTex);
+  // Posiciona agentes em repouso ao longo das 4 bordas internas do tabuleiro retangular 15 × 11
+  const perimeterPosition = (index: number, total: number): THREE.Vector3 => {
+    const hw = BOARD_W / 2 - 0.85;
+    const hd = BOARD_D / 2 - 0.85;
+    const perim = 2 * (hw * 2 + hd * 2);
+    const d = ((index + 0.5) / Math.max(1, total)) * perim;
+    let x = 0, z = 0;
+    if (d < hw * 2) {
+      x = -hw + d; z = -hd;
+    } else if (d < hw * 2 + hd * 2) {
+      x = hw; z = -hd + (d - hw * 2);
+    } else if (d < hw * 4 + hd * 2) {
+      x = hw - (d - (hw * 2 + hd * 2)); z = hd;
+    } else {
+      x = -hw; z = hd - (d - (hw * 4 + hd * 2));
+    }
+    return new THREE.Vector3(x, 0.008, z);
+  };
 
-  // Materiais MustacheAI limpos (cor chapada por face + laje com rejunte)
-  const envMat = createArenaMaterial({
-    bosqueTone: 1,
-    fogColor: '#9db4c4',
-    fogNear: 36,
-    fogFar: 118,
-  });
-  const arenaFloorMat = createArenaMaterial({
-    slabMap: slabTex,
-    uvScale: 16,
-    bosqueTone: 1,
-    fogColor: '#9db4c4',
-    fogNear: 36,
-    fogFar: 118,
-  });
-  const spotSlabMat = createArenaMaterial({
-    slabMap: slabTex,
-    uvScale: 1,
-    useInstanceColor: true,
-    tintAll: true,
-    bosqueTone: 1,
-    fogColor: '#9db4c4',
-    fogNear: 36,
-    fogFar: 118,
-  });
-  const propMat = createArenaMaterial({
-    isActor: true,
-    useInstanceColor: true,
-    tintAll: false,
-    bosqueTone: 1,
-    fogColor: '#9db4c4',
-    fogNear: 36,
-    fogFar: 118,
-  });
-  disposables.push(envMat, arenaFloorMat, spotSlabMat, propMat);
+  // Materiais 1:1 do MustacheAI Bosque da Vigília (atlas completo + vinheta `acabamento`)
+  const envMat = createArenaMaterial({ fogNear: 30, fogFar: 82 });
+  const tileMat = createArenaMaterial({ useInstanceColor: true, tintAll: true, fogNear: 30, fogFar: 82 });
+  const propMat = createArenaMaterial({ isActor: true, useInstanceColor: true, tintAll: false, fogNear: 28, fogFar: 78 });
+  disposables.push(envMat, tileMat, propMat);
 
-  // 1. Entorno Bosque da Vigília (clareira nevada + lagoas congeladas + pinheiros 3-cones + arbustos + animais)
+  // 1. Entorno 1:1 `bosque.mjs` preenchendo 100% da tela de ponta a ponta (zero céu vazio!)
   const envB = new LowPolyBuilder();
-  const groundSnow: RGB = [0.85, 0.89, 0.93];
-  const snowPatchA: RGB = [0.76, 0.83, 0.89];
-  const snowPatchB: RGB = [0.64, 0.74, 0.81];
-  const rimDark: RGB = [0.22, 0.31, 0.38];
-  const rimMid: RGB = [0.32, 0.44, 0.52];
+  const solo: RGB = [0.88, 0.90, 0.93];
+  const borda: RGB = [0.30, 0.42, 0.49];
+  const gelo: RGB = [0.49, 0.63, 0.74];
+  const junta: RGB = [0.10, 0.15, 0.18];
 
-  // Chão amplo da clareira nevada
-  envB.box(0, -1.24, 0, 220, 0.44, 220, groundSnow);
+  // Chão amplo da clareira nevada (`tex 8` fosco, igual `bosque.mjs`)
+  envB.box(0, -1.24, 0, 220, 0.44, 220, solo, { tex: 8 });
 
-  // Base arquitetônica chanfrada escura em volta da arena (separa claramente área jogável do entorno)
-  envB.prism(0, -0.82, 0, radius + 1.05, radius + 1.05, radius + 0.85, radius + 0.85, 0.78, rimDark, { sides: 16 });
-  envB.prism(0, -0.78, 0, radius + 0.62, radius + 0.62, radius + 0.56, radius + 0.56, 0.80, rimMid, { sides: 16 });
+  // Base dupla de pedra escura e gelo sob o tabuleiro retangular 15 × 11 (1:1 com `bosque.mjs`)
+  envB.box(0, -0.82, 0, BOARD_W + 1.10, 0.68, BOARD_D + 1.10, borda, { tex: 2, u: 8, v: 6 });
+  envB.box(0, -0.78, 0, BOARD_W + 0.64, 0.66, BOARD_D + 0.64, gelo, { tex: 2, u: 8, v: 6 });
+  // Fundo de rejunte escuro bem abaixo dos vãos entre as 165 lajes
+  envB.box(0, -0.16, 0, BOARD_W + 0.14, 0.045, BOARD_D + 0.14, junta, { tex: 0 });
 
-  // 16 balizadores arquitetônicos baixos nos vértices da borda
+  // Manchas de neve e geada texturizadas (`tex 3`) nas laterais, fundo e frente — alturas separadas (zero z-fighting)
+  const hw = BOARD_W / 2;
+  const hd = BOARD_D / 2;
   for (let i = 0; i < 16; i++) {
-    const a = (i / 16) * Math.PI * 2;
-    const bx = Math.cos(a) * (radius + 0.68);
-    const bz = Math.sin(a) * (radius + 0.68);
-    envB.prism(bx, 0.0, bz, 0.28, 0.28, 0.22, 0.22, 0.26, rimDark, { sides: 6 });
-    envB.prism(bx, 0.26, bz, 0.16, 0.16, 0.14, 0.14, 0.08, [0.96, 0.82, 0.42], { sides: 6, unlit: 1 });
+    for (const side of [-1, 1]) {
+      const x = side * (hw + 2.2 + (i % 3) * 1.45);
+      const z = -hd - 3.0 + i * 1.75;
+      buildSnowPatch(envB, x, -0.795 + (i % 2) * 0.006, z, 1.05 + (i % 4) * 0.22, 0.80 + (i % 3) * 0.28, i % 3 !== 0);
+    }
+  }
+  for (let i = 0; i < 12; i++) {
+    const x = -hw - 1.5 + i * 2.25;
+    buildSnowPatch(envB, x, -0.794 + (i % 2) * 0.006, hd + 2.2 + (i % 2) * 1.2, 1.25, 0.85, i % 2 === 0);
+    buildSnowPatch(envB, x, -0.792 + (i % 2) * 0.006, -hd - 2.4 - (i % 2) * 1.4, 1.30, 0.90, i % 2 === 1);
   }
 
-  // Manchas de neve/geada + lagoas congeladas ao redor (Y separados para zero z-fighting)
-  for (let i = 0; i < 22; i++) {
-    const a = (i / 22) * Math.PI * 2 + detRand(i * 17) * 0.18;
-    const dist = radius + 2.8 + detRand(i * 19) * 8.5;
-    const rx = 1.4 + detRand(i * 23) * 1.8;
-    const rz = 1.1 + detRand(i * 29) * 1.4;
-    envB.prism(
-      Math.cos(a) * dist,
-      -0.798 + (i % 3) * 0.008,
-      Math.sin(a) * dist,
-      rx,
-      rz,
-      rx * 0.9,
-      rz * 0.9,
-      0.025,
-      i % 2 === 0 ? snowPatchA : snowPatchB,
-      { sides: 7 },
-    );
-  }
+  // 8 lagoas congeladas em 3 degraus (`neve` / `lago` / `gelo`, `tex 3`)
   const ponds: Array<[number, number, number, number]> = [
-    [-16.5, -14.0, 2.8, 1.9],
-    [15.8, -14.8, 3.0, 2.0],
-    [-19.2, 5.2, 2.3, 1.7],
-    [18.8, 7.6, 2.6, 1.8],
-    [-6.2, 18.8, 2.8, 1.6],
-    [7.4, 19.2, 3.1, 1.7],
+    [-5.4, hd + 3.1, 2.5, 1.35],
+    [5.8, hd + 3.6, 2.9, 1.50],
+    [-1.2, -hd - 4.2, 2.6, 1.30],
+    [hw + 3.2, -3.4, 1.45, 2.2],
+    [-hw - 3.4, 2.6, 1.50, 2.1],
+    [hw + 3.8, 5.4, 1.85, 1.45],
+    [-hw - 3.6, -6.2, 1.95, 1.45],
+    [7.8, -hd - 3.4, 2.2, 1.25],
   ];
   for (const [px, pz, rx, rz] of ponds) {
-    buildGlacialPond(envB, px, -0.78, pz, rx, rz);
+    buildGlacialPond(envB, px, -0.782, pz, rx, rz);
   }
 
-  // Anel de pinheiros 3-cones do Bosque da Vigília (mais denso ao fundo e laterais, aberto na frente)
-  const treeCount = 42;
-  for (let i = 0; i < treeCount; i++) {
-    const a = (i / treeCount) * Math.PI * 2;
-    // Deixa janela aberta na borda frontal (+Z) para a câmera nunca ficar obstruída
-    if (Math.sin(a) > 0.72 && Math.abs(Math.cos(a)) < 0.55) continue;
-    const ring = i % 2 === 0 ? 0 : 1;
-    const dist = radius + 2.6 + ring * 3.4 + detRand(i * 41) * 1.6;
-    const tx = Math.cos(a) * dist;
-    const tz = Math.sin(a) * dist;
-    const h = 2.6 + detRand(i * 47) * 1.7 + (Math.sin(a) < -0.2 ? 0.6 : 0);
-    buildBosquePine(envB, tx, -0.80, tz, h);
+  // Floresta densa de pinheiros 3-cones do Bosque da Vigília (3 fileiras ao fundo + flancos fechados + cantos frontais!)
+  for (let i = 0; i < 24; i++) {
+    const x = -18.0 + i * 1.56;
+    const row = i % 3;
+    buildBosquePine(envB, x, -0.86, -hd - 2.1 - row * 1.65, 2.7 + ((i * 7) % 5) * 0.45);
+  }
+  for (let i = 0; i < 12; i++) {
+    for (const side of [-1, 1]) {
+      const x = side * (hw + 2.3 + (i % 3) * 1.55);
+      const z = -hd - 0.5 + i * 2.15;
+      buildBosquePine(envB, x, -0.86, z, 2.4 + ((i * 5) % 4) * 0.42);
+    }
+  }
+  // Pinheiros nos cantos e margens inferiores (equilibram o enquadramento sem tampar o tabuleiro)
+  for (const [px, pz, h] of [
+    [-hw - 1.8, hd + 3.4, 2.2], [hw + 1.9, hd + 3.1, 2.4],
+    [-hw - 4.2, hd + 4.8, 2.7], [hw + 4.4, hd + 4.5, 2.8],
+    [hw + 5.8, hd + 1.8, 2.6], [hw + 7.2, hd + 3.9, 3.0],
+    [-hw - 6.0, hd + 2.0, 2.5], [hw + 2.8, hd + 5.4, 2.6],
+    [-hw - 2.6, hd + 5.6, 2.4],
+  ]) {
+    buildBosquePine(envB, px, -0.86, pz, h);
   }
 
-  // Arbustos com bagas rubi ao redor da borda externa da arena
-  for (let i = 0; i < 18; i++) {
-    const a = (i / 18) * Math.PI * 2 + 0.14;
-    if (Math.sin(a) > 0.82 && Math.abs(Math.cos(a)) < 0.42) continue;
-    const dist = radius + 1.85 + detRand(i * 61) * 0.9;
-    buildBerryBush(envB, Math.cos(a) * dist, -0.80, Math.sin(a) * dist, 1.05 + detRand(i * 67) * 0.35, i);
-  }
+  // 22 arbustos com bagas rubi ao redor de toda a borda da arena
+  const bushPos: Array<[number, number, number, number]> = [
+    [-hw - 1.3, -hd + 0.4, 1.1, 0], [hw + 1.3, -hd + 0.6, 1.1, 1],
+    [-7.4, -hd - 1.25, 1.15, 1], [-2.2, -hd - 1.35, 1.05, 0], [3.0, -hd - 1.30, 1.15, 1], [8.2, -hd - 1.25, 1.05, 0],
+    [-hw - 1.45, -4.4, 1.05, 1], [hw + 1.45, -3.6, 1.08, 0],
+    [-hw - 1.5, 0.5, 1.12, 0], [hw + 1.5, 1.0, 1.10, 1],
+    [-hw - 1.4, 5.2, 1.04, 1], [hw + 1.4, 5.4, 1.06, 0],
+    [-hw - 0.9, hd + 1.35, 1.0, 0], [hw + 0.9, hd + 1.35, 1.0, 1],
+    [-3.2, hd + 1.55, 0.95, 1], [3.4, hd + 1.55, 0.95, 0],
+  ];
+  for (const [bx, bz, esc, v] of bushPos) buildBerryBush(envB, bx, -0.82, bz, esc, v);
 
-  // Animais low-poly do Bosque observando a arena
-  buildLowPolyDeer(envB, -9.8, -0.80, -14.8, 0.52, true);
-  buildLowPolyDeer(envB, 10.6, -0.80, -14.2, -0.48, false);
-  buildLowPolyFox(envB, -16.6, -0.80, -2.4, 1.15);
-  buildLowPolyFox(envB, 16.4, -0.80, 3.2, -1.25);
-  buildLowPolyOwl(envB, -16.2, -0.80, 6.4);
-  buildLowPolyOwl(envB, 15.8, -0.80, -6.8);
+  // Fauna low-poly do Bosque (`tex 7` pelo) ao redor da clareira
+  buildLowPolyDeer(envB, -5.2, -0.80, -hd - 1.55, 0.48, true);
+  buildLowPolyDeer(envB, 5.6, -0.80, -hd - 1.50, -0.52, false);
+  buildLowPolyFox(envB, -hw - 1.55, -0.80, -1.8, 1.18);
+  buildLowPolyFox(envB, hw + 1.55, -0.80, 2.8, -1.25);
+  buildLowPolyOwl(envB, -hw - 1.65, -0.80, 3.2);
+  buildLowPolyOwl(envB, 0.6, -0.80, -hd - 1.45);
+  buildLowPolyRabbit(envB, -hw - 1.35, -0.80, 6.8, 0.92);
+  buildLowPolyRabbit(envB, hw + 1.40, -0.80, -5.4, -1.05);
 
   const envGeo = envB.toGeometry();
-  const envMesh = new THREE.Mesh(envGeo, envMat);
-  group.add(envMesh);
+  group.add(new THREE.Mesh(envGeo, envMat));
   disposables.push(envGeo);
 
-  // 2. Piso principal da arena: lajes quadradas cinza-azuladas com rejunte nítido (padrão Bosque da Vigília)
-  const floorGeo = new THREE.CylinderGeometry(radius + 0.15, radius + 0.15, 0.08, 16);
-  const fPos = floorGeo.attributes.position;
-  const fUv = floorGeo.attributes.uv;
-  const fCol = new Float32Array(fPos.count * 3);
-  const fUnlit = new Float32Array(fPos.count);
-  const fTeam = new Float32Array(fPos.count);
-  for (let i = 0; i < fPos.count; i++) {
-    const x = fPos.getX(i);
-    const z = fPos.getZ(i);
-    fUv.setXY(i, x / (radius * 2) + 0.5, z / (radius * 2) + 0.5);
-    // Cinza-azulado claro das lajes do Bosque da Vigília
-    fCol[i * 3] = 0.62;
-    fCol[i * 3 + 1] = 0.74;
-    fCol[i * 3 + 2] = 0.79;
-  }
-  floorGeo.setAttribute('color', new THREE.BufferAttribute(fCol, 3));
-  floorGeo.setAttribute('aUnlit', new THREE.BufferAttribute(fUnlit, 1));
-  floorGeo.setAttribute('aTeam', new THREE.BufferAttribute(fTeam, 1));
-  fUv.needsUpdate = true;
-  const floorMesh = new THREE.Mesh(floorGeo, arenaFloorMat);
-  floorMesh.position.y = -0.02;
-  group.add(floorMesh);
-  disposables.push(floorGeo);
+  // 2. As 165 lajes reais da arena em xadrez `tex 2` / `tex 3` (1:1 com `bosque.mjs`!)
+  const tileGeoA = buildTileSlabGeo(2);
+  const tileGeoB = buildTileSlabGeo(3);
+  const countA = Math.ceil(TOTAL_TILES / 2);
+  const countB = Math.floor(TOTAL_TILES / 2);
 
-  // 3. Instanced meshes para os pontos de encontro (lajes, molduras, pães, baús, púlpitos, bandeiras)
-  const spotRimGeo = buildSpotRimGeo();
-  const spotSlabGeo = buildSpotSlabGeo();
+  const tileInstA = new THREE.InstancedMesh(tileGeoA, tileMat, countA);
+  const tileInstB = new THREE.InstancedMesh(tileGeoB, tileMat, countB);
+  tileInstA.frustumCulled = false;
+  tileInstB.frustumCulled = false;
+  group.add(tileInstA, tileInstB);
+  disposables.push(tileGeoA, tileGeoB, tileInstA, tileInstB);
+
+  // Barra indicadora frontal das lajes conquistadas (1:1 `render.mjs`)
+  const barGeo = buildTileBarGeo();
+  const barInst = new THREE.InstancedMesh(barGeo, propMat, TOTAL_TILES);
+  barInst.count = 0;
+  barInst.frustumCulled = false;
+  group.add(barInst);
+  disposables.push(barGeo, barInst);
+
+  // Mapeia cada casa (0..164) ao seu mesh A/B + índice + cor neutra variada 1:1 do Bosque
+  const tileSlot: Array<{ mesh: THREE.InstancedMesh; idx: number; neutral: THREE.Color; wx: number; wz: number }> = [];
+  const dummy = new THREE.Object3D();
+  let ia = 0, ib = 0;
+  for (let gz = 0; gz < ROWS; gz++) {
+    for (let gx = 0; gx < COLS; gx++) {
+      const [wx, wz] = tileWorld(gx, gz);
+      const parity = (gx + gz) & 1;
+      const mesh = parity === 0 ? tileInstA : tileInstB;
+      const idx = parity === 0 ? ia++ : ib++;
+      const v = 0.59 + 0.024 * ((gx * 3 + gz * 19) % 7);
+      // Cor neutra exata das lajes do Bosque da Vigília (`[v * 0.92, v * 1.10, v * 1.14]`)
+      const neutral = new THREE.Color(v * 0.92, v * 1.10, v * 1.14);
+      dummy.position.set(wx, 0, wz);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      mesh.setMatrixAt(idx, dummy.matrix);
+      mesh.setColorAt(idx, neutral);
+      tileSlot.push({ mesh, idx, neutral, wx, wz });
+    }
+  }
+  tileInstA.instanceMatrix.needsUpdate = true;
+  tileInstB.instanceMatrix.needsUpdate = true;
+  if (tileInstA.instanceColor) tileInstA.instanceColor.needsUpdate = true;
+  if (tileInstB.instanceColor) tileInstB.instanceColor.needsUpdate = true;
+
+  // 3. Props 3D low-poly nos pontos de encontro (pães, baús, púlpitos, bandeiras)
   const breadGeo = buildBreadLoafGeo();
   const chestGeo = buildGoldChestGeo();
   const podiumGeo = buildPodiumGeo();
@@ -344,8 +374,6 @@ export function createIslandDiorama(_textures: TextureBundle): IslandBundle {
     return m;
   };
 
-  const spotRimInst = mkInst(spotRimGeo, envMat, MAX_SPOTS);
-  const spotSlabInst = mkInst(spotSlabGeo, spotSlabMat, MAX_SPOTS);
   const breadInst = mkInst(breadGeo, propMat, MAX_SPOTS * 2);
   const chestInst = mkInst(chestGeo, propMat, MAX_SPOTS * 2);
   const podiumInst = mkInst(podiumGeo, propMat, MAX_SPOTS);
@@ -354,30 +382,24 @@ export function createIslandDiorama(_textures: TextureBundle): IslandBundle {
   const spotShadowInst = mkInst(shadowGeo, shadowMat, MAX_SPOTS * 2);
   disposables.push(shadowMat);
 
-  // 4. Palácio Cívico central para o cenário Política
+  // 4. Palácio Cívico (SENADO) no centro do tabuleiro para o cenário Política
   const palaceGroup = new THREE.Group();
   palaceGroup.visible = false;
   const palaceGeo = buildCivicPalaceGeometry();
-  const palaceMesh = new THREE.Mesh(palaceGeo, propMat);
-  palaceGroup.add(palaceMesh);
-
+  palaceGroup.add(new THREE.Mesh(palaceGeo, propMat));
   const palaceFlagB = new LowPolyBuilder();
-  palaceFlagB.box(0.55, 3.15, -0.15, 1.05, 0.56, 0.06, [1, 1, 1]);
+  palaceFlagB.box(0.55, 3.05, -0.15, 1.05, 0.56, 0.06, [1, 1, 1], { tex: -1 });
   const palaceFlagGeo = palaceFlagB.toGeometry();
   const palaceFlagMat = new THREE.MeshBasicMaterial({ color: 0x6b8594, toneMapped: false });
-  const palaceFlagMesh = new THREE.Mesh(palaceFlagGeo, palaceFlagMat);
-  palaceGroup.add(palaceFlagMesh);
-  palaceGroup.position.set(0, 0.02, 0);
+  palaceGroup.add(new THREE.Mesh(palaceFlagGeo, palaceFlagMat));
+  palaceGroup.position.set(0, 0.008, -0.72);
   group.add(palaceGroup);
   disposables.push(palaceGeo, palaceFlagGeo, palaceFlagMat);
 
   const spots: FoodSpotVisual[] = [];
   let activeScenario: ScenarioId = 'food-dilemma';
   let lastElapsed = 0;
-
-  const dummy = new THREE.Object3D();
   const tmpCol = new THREE.Color();
-  const neutralSlabCol = new THREE.Color(0.56, 0.69, 0.76);
   const itemPoses: Array<{
     left: { dx: number; dy: number; dz: number; s: number; r: number };
     right: { dx: number; dy: number; dz: number; s: number; r: number };
@@ -403,18 +425,16 @@ export function createIslandDiorama(_textures: TextureBundle): IslandBundle {
         const sp = spots[i];
         const ip = itemPoses[i];
         if (!ip) continue;
-        // Item esquerdo e item direito sobre a laje
-        for (const [side, offset] of [['left', -0.34], ['right', 0.34]] as const) {
+        for (const [side, offset] of [['left', -0.32], ['right', 0.32]] as const) {
           const p = ip[side];
-          const sc = Math.max(0.01, p.s) * (isFood ? 1.15 : 0.92);
-          dummy.position.set(sp.position.x + offset + p.dx, sp.position.y + 0.085 + p.dy, sp.position.z + p.dz);
-          dummy.rotation.set(0, p.r + (side === 'left' ? 0.25 : -0.25), 0);
+          const sc = Math.max(0.01, p.s) * (isFood ? 1.05 : 0.90);
+          dummy.position.set(sp.position.x + offset + p.dx, 0.01 + p.dy, sp.position.z + p.dz);
+          dummy.rotation.set(0, p.r + (side === 'left' ? 0.2 : -0.2), 0);
           dummy.scale.setScalar(sc);
           dummy.updateMatrix();
           target.setMatrixAt(cursor++, dummy.matrix);
-
           if (shIdx < MAX_SPOTS * 2) {
-            dummy.position.set(sp.position.x + offset + p.dx + 0.05, sp.position.y + 0.086, sp.position.z + p.dz - 0.04);
+            dummy.position.set(sp.position.x + offset + p.dx + 0.06, 0.014, sp.position.z + p.dz - 0.04);
             dummy.rotation.set(0, 0, 0);
             dummy.scale.set(sc * 0.65, 1, sc * 0.52);
             dummy.updateMatrix();
@@ -427,7 +447,7 @@ export function createIslandDiorama(_textures: TextureBundle): IslandBundle {
     } else if (isDebate) {
       for (let i = 0; i < spots.length; i++) {
         const sp = spots[i];
-        dummy.position.set(sp.position.x, sp.position.y + 0.082, sp.position.z);
+        dummy.position.set(sp.position.x, 0.01, sp.position.z);
         dummy.rotation.set(0, Math.atan2(-sp.position.x, -sp.position.z), 0);
         dummy.scale.setScalar(1.0);
         dummy.updateMatrix();
@@ -441,17 +461,17 @@ export function createIslandDiorama(_textures: TextureBundle): IslandBundle {
         const flag = sp.flag;
         const owned = Boolean(flag?.ownerColor);
         const raise = flag && owned ? Math.min(1, Math.max(0.05, (lastElapsed - flag.raiseStart) / 0.45)) : 0.01;
-        dummy.position.set(sp.position.x, sp.position.y + 0.082, sp.position.z);
+        dummy.position.set(sp.position.x, 0.01, sp.position.z);
         dummy.rotation.set(0, 0, 0);
-        dummy.scale.setScalar(owned ? 1 : 0.65);
+        dummy.scale.setScalar(owned ? 0.92 : 0.55);
         dummy.updateMatrix();
         poleInst.setMatrixAt(i, dummy.matrix);
 
-        dummy.position.set(sp.position.x, sp.position.y + 0.082 - (1 - raise) * 0.85, sp.position.z);
-        dummy.scale.set(owned ? 1 : 0.001, owned ? 1 : 0.001, owned ? 1 : 0.001);
+        dummy.position.set(sp.position.x, 0.01 - (1 - raise) * 0.78, sp.position.z);
+        dummy.scale.set(owned ? 0.92 : 0.001, owned ? 0.92 : 0.001, owned ? 0.92 : 0.001);
         dummy.updateMatrix();
         clothInst.setMatrixAt(i, dummy.matrix);
-        clothInst.setColorAt(i, tmpCol.set(flag?.ownerColor ?? NEUTRAL_OWNER_COLOR));
+        clothInst.setColorAt(i, tmpCol.copy(flag?.ownerColor ? vividTeamColor(flag.ownerColor) : tmpCol.set(NEUTRAL_OWNER_COLOR)));
       }
       poleInst.count = spots.length;
       clothInst.count = spots.length;
@@ -464,48 +484,87 @@ export function createIslandDiorama(_textures: TextureBundle): IslandBundle {
     spotShadowInst.instanceMatrix.needsUpdate = true;
   };
 
+  const resetAllTilesNeutral = () => {
+    for (const s of tileSlot) s.mesh.setColorAt(s.idx, s.neutral);
+    if (tileInstA.instanceColor) tileInstA.instanceColor.needsUpdate = true;
+    if (tileInstB.instanceColor) tileInstB.instanceColor.needsUpdate = true;
+    barInst.count = 0;
+  };
+
   const rebuildSpots = (count: number, scenario: ScenarioId) => {
     activeScenario = scenario;
-    const clamped = Math.min(MAX_SPOTS, Math.max(1, count));
     const isPolitics = scenario === 'politics';
     palaceGroup.visible = isPolitics;
+    resetAllTilesNeutral();
 
-    const positions = computeSpotPositions(clamped, radius - 2.35, isPolitics ? 3.5 : 0.8);
+    // Escolhe posições bem distribuídas sobre a grade real 15 × 11 (2 passos de folga quando couber)
+    const candidates: Array<{ tileIdx: number; wx: number; wz: number }> = [];
+    for (let gz = 1; gz < ROWS - 1; gz++) {
+      for (let gx = 1; gx < COLS - 1; gx++) {
+        const tileIdx = gz * COLS + gx;
+        const [wx, wz] = tileWorld(gx, gz);
+        if (isPolitics && Math.abs(wx) < 2.4 && wz > -2.8 && wz < 1.8) continue;
+        candidates.push({ tileIdx, wx, wz });
+      }
+    }
+
+    const want = Math.min(MAX_SPOTS, Math.min(candidates.length, Math.max(1, count)));
+    // Seleção espaçada por farthest-point sampling determinístico sobre a grade
+    const chosen: Array<{ tileIdx: number; wx: number; wz: number }> = [];
+    const used = new Set<number>();
+    if (candidates.length > 0) {
+      const first = Math.floor(detRand(want * 31 + 7) * candidates.length);
+      chosen.push(candidates[first]);
+      used.add(first);
+      while (chosen.length < want) {
+        let bestIdx = -1;
+        let bestDist = -1;
+        for (let i = 0; i < candidates.length; i++) {
+          if (used.has(i)) continue;
+          const c = candidates[i];
+          let minD = Infinity;
+          for (const ch of chosen) {
+            const d = (c.wx - ch.wx) ** 2 + (c.wz - ch.wz) ** 2;
+            if (d < minD) minD = d;
+          }
+          if (minD > bestDist) { bestDist = minD; bestIdx = i; }
+        }
+        if (bestIdx < 0) break;
+        chosen.push(candidates[bestIdx]);
+        used.add(bestIdx);
+      }
+    }
+
+    // Mapeia cada uma das 165 lajes ao ponto mais próximo (Voronoi discreto sobre a grade 15 × 11!)
+    // Assim em Domínio cada território pinta um bloco contínuo de lajes 1:1 com o MustacheAI Arena!
+    const tileBuckets: number[][] = chosen.map(() => []);
+    for (let ti = 0; ti < TOTAL_TILES; ti++) {
+      const ts = tileSlot[ti];
+      let best = 0, bestD = Infinity;
+      for (let j = 0; j < chosen.length; j++) {
+        const d = (ts.wx - chosen[j].wx) ** 2 + (ts.wz - chosen[j].wz) ** 2;
+        if (d < bestD) { bestD = d; best = j; }
+      }
+      if (tileBuckets[best]) tileBuckets[best].push(ti);
+    }
+
     spots.length = 0;
     itemPoses.length = 0;
-
-    for (let i = 0; i < positions.length; i++) {
-      const p = positions[i];
-      p.y = getGroundY(p.x, p.z);
+    for (let i = 0; i < chosen.length; i++) {
+      const c = chosen[i];
       spots.push({
         index: i,
-        position: p,
+        position: new THREE.Vector3(c.wx, 0.008, c.wz),
         baseScaleLeft: 1,
         baseScaleRight: 1,
         flag: { ownerColor: null, raiseStart: -10 },
+        tileIndices: tileBuckets[i],
       });
       itemPoses.push({
         left: { dx: 0, dy: 0, dz: 0, s: 1, r: 0 },
         right: { dx: 0, dy: 0, dz: 0, s: 1, r: 0 },
       });
-
-      dummy.position.set(p.x, p.y, p.z);
-      dummy.rotation.set(0, 0, 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      spotRimInst.setMatrixAt(i, dummy.matrix);
-
-      dummy.position.set(p.x, p.y + 0.004, p.z);
-      dummy.updateMatrix();
-      spotSlabInst.setMatrixAt(i, dummy.matrix);
-      spotSlabInst.setColorAt(i, neutralSlabCol);
     }
-
-    spotRimInst.count = spots.length;
-    spotSlabInst.count = spots.length;
-    spotRimInst.instanceMatrix.needsUpdate = true;
-    spotSlabInst.instanceMatrix.needsUpdate = true;
-    if (spotSlabInst.instanceColor) spotSlabInst.instanceColor.needsUpdate = true;
 
     syncItemMeshes();
   };
@@ -529,38 +588,54 @@ export function createIslandDiorama(_textures: TextureBundle): IslandBundle {
   };
 
   const setSpotOwners = (colors: Array<string | null>, animate: boolean) => {
+    let bars = 0;
     for (let i = 0; i < spots.length; i++) {
+      const sp = spots[i];
       const col = colors[i] ?? null;
-      const fl = spots[i].flag;
+      const fl = sp.flag;
       if (fl && fl.ownerColor !== col) {
         fl.ownerColor = col;
         fl.raiseStart = animate ? lastElapsed : -10;
       }
-      if (col) {
-        spotSlabInst.setColorAt(i, arenaSlabTint(col, 0.08));
-      } else {
-        spotSlabInst.setColorAt(i, neutralSlabCol);
+      const slabCol = col ? arenaSlabTint(col, 0.10) : null;
+      const barCol = col ? vividTeamColor(col) : null;
+      for (const ti of sp.tileIndices) {
+        const ts = tileSlot[ti];
+        if (!ts) continue;
+        ts.mesh.setColorAt(ts.idx, slabCol ?? ts.neutral);
+        if (barCol && bars < TOTAL_TILES) {
+          dummy.position.set(ts.wx, 0, ts.wz);
+          dummy.rotation.set(0, 0, 0);
+          dummy.scale.set(1, 1, 1);
+          dummy.updateMatrix();
+          barInst.setMatrixAt(bars, dummy.matrix);
+          barInst.setColorAt(bars++, barCol);
+        }
       }
     }
-    if (spotSlabInst.instanceColor) spotSlabInst.instanceColor.needsUpdate = true;
+    if (tileInstA.instanceColor) tileInstA.instanceColor.needsUpdate = true;
+    if (tileInstB.instanceColor) tileInstB.instanceColor.needsUpdate = true;
+    barInst.count = bars;
+    barInst.instanceMatrix.needsUpdate = true;
+    if (barInst.instanceColor) barInst.instanceColor.needsUpdate = true;
     syncItemMeshes();
   };
 
   const setPalaceColor = (color: string | null) => {
-    palaceFlagMat.color.set(color ?? NEUTRAL_OWNER_COLOR);
+    palaceFlagMat.color.copy(color ? vividTeamColor(color) : tmpCol.set(NEUTRAL_OWNER_COLOR));
   };
 
   const setSpotLevels = (levels: number[]) => {
     for (let i = 0; i < spots.length; i++) {
       const lv = levels[i] ?? 1;
-      const scale = Math.max(0.35, Math.min(1.25, lv));
+      const scale = Math.max(0.45, Math.min(1.2, lv));
       spots[i].baseScaleLeft = scale;
       spots[i].baseScaleRight = scale;
     }
   };
 
   const setDetailLevel = (_level: 'baixa' | 'media' | 'alta') => {
-    // Geometria 100% low-poly leve roda liso em qualquer qualidade
+    // 100% low-poly leve com atlas compartilhado
   };
 
   const update = (elapsed: number) => {
@@ -576,8 +651,9 @@ export function createIslandDiorama(_textures: TextureBundle): IslandBundle {
     group,
     radius,
     spots,
-    centerAnchor: new THREE.Vector3(0, 3.6, 0),
+    centerAnchor: new THREE.Vector3(0, 3.6, -0.72),
     getGroundY,
+    perimeterPosition,
     rebuildSpots,
     setSpotItemPose,
     commitSpotItems: syncItemMeshes,

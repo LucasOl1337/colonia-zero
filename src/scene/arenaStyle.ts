@@ -1,36 +1,46 @@
 /**
- * Linguagem visual MustacheAI Arena (DIR-05 / Bosque da Vigília / Fábrica de Enlatados)
- * para o Colônia Zero:
- *  - 100% geometria 3D low-poly facetada (`flatShading` por face, zero sprites AI borrados).
- *  - Cor chapada por face + textura procedural nítida de laje (64×64, Nearest + mipmap).
- *  - Iluminação direcional única (sol alto à esquerda) + preenchimento frio + aro de silhueta nos atores.
- *  - Sombras exclusivamente por disco de contato escuro sob cada peça (zero ruído de shadow map).
- *  - Entorno frio e dessaturado; cores vibrantes reservadas às facções, lajes conquistadas e personagens.
+ * Motor gráfico 1:1 inspirado no MustacheAI Arena (DIR-05 · Bosque da Vigília & Fábrica de Enlatados),
+ * adaptado para as simulações do Colônia Zero:
+ *  - Atlas procedural de 8 camadas 64×64 (metal oxidado, lajes chanfradas com 4 rebites e riscos,
+ *    chapa corrugada, faixa de segurança, tecido/folhagem) com `NearestFilter` de perto e mipmap ao longe.
+ *  - Shader fiel ao `FS_SRC` do MustacheAI: sol único alto à esquerda, preenchimento frio, brilho
+ *    especular metálico, aro de recorte nos atores, névoa escura de profundidade e vinheta `acabamento()`.
+ *  - Construtor 3D low-poly facetado com anéis elípticos (`rings`), ovoides (`ovoid`), fusos (`taper`),
+ *    correntes (`chain`), placas bitmap 5×7 (`sign`), caixotes (`crate`), luminárias âmbar (`lamp`)
+ *    e fauna/flora completas do Bosque da Vigília (pinheiros 3-cones texturizados, bagas, cervos, raposas, corujas).
  */
 import * as THREE from 'three';
 
 export type RGB = readonly [number, number, number];
 
 export type CharacterArchetype =
-  | 'miner'      // Bonzinho / Povo / Construtor (gorro, barba/rosto, macacão, picareta/martelo)
-  | 'brute'      // Briguento / Soldado / Invasor (elmo com chifres/crista, sobrancelha brava, machado)
-  | 'warden'     // Olho por Olho / Guardião (capuz/visor, capa, escudo e alabarda)
-  | 'supervisor' // Analista / Estudioso / Nórdico (traje com visor escuro estilo Supervisor, crachá, cajado)
-  | 'monarch'    // Soberano / Clã / Feudal (coroa dourada, capa real alta, cetro)
-  | 'bot'        // IA / Autômato (cabeça monitor CRT com olhos ciano brilhantes, antenas, farol)
-  | 'rebel'      // Anarquista / Manifestante (bandana com faixas, bolsa, tocha/estandarte)
-  | 'tycoon';    // Capitalista / Mercador (cartola alta, bigodão, monóculo, maleta dourada)
+  | 'miner'      // Anão mineiro (1:1 anaoJade do Bosque)
+  | 'fighter'    // Lata lutadora de bandana e luvas (1:1 montarLata de Enlatados)
+  | 'slime'      // Slime de metal líquido (1:1 slimeCobre do Bosque)
+  | 'supervisor' // Supervisor de traje e visor panorâmico (1:1 montarSupervisor de Enlatados)
+  | 'witch'      // Bruxa da natureza com galhada e foice (1:1 bruxaOuro do Bosque)
+  | 'queen'      // Soberana de gola em leque, coroa de pontas e lanterna (1:1 iris-provisoria do Bosque)
+  | 'bot'        // Autômato IA esculpido em anéis e visor CRT ciano
+  | 'tycoon'     // Magnata esculpido em anéis com cartola, bigodão e maleta
+  // Aliases de compatibilidade (usados pelo cz-estudio/mapa/tropas.ts)
+  | 'brute'
+  | 'warden'
+  | 'rebel'
+  | 'monarch';
 
 export const ALL_ARCHETYPES: readonly CharacterArchetype[] = [
   'miner',
-  'brute',
-  'warden',
+  'fighter',
+  'slime',
   'supervisor',
-  'monarch',
+  'witch',
+  'queen',
   'bot',
-  'rebel',
   'tycoon',
 ];
+
+/** Resolução compartilhada da tela para a vinheta `acabamento()` idêntica ao `render.mjs` do MustacheAI. */
+export const SHARED_ARENA_RES = { value: new THREE.Vector2(1280, 720) };
 
 export function hexToRgb(hex: string): RGB {
   const c = new THREE.Color(hex);
@@ -41,41 +51,64 @@ export function mixRgb(a: RGB, b: RGB, t: number): RGB {
   return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
 }
 
-/** Tonalidade de laje conquistada no padrão MustacheAI (garante brilho legível mesmo para facções escuras). */
-export function arenaSlabTint(hex: string, lift = 0.08): THREE.Color {
-  const c = new THREE.Color(hex);
-  // Garante contraste mínimo de luminância (evita lajes quase pretas em facções escuras como Anarquistas/Clã)
-  const hsl = { h: 0, s: 0, l: 0 };
-  c.getHSL(hsl);
-  if (hsl.l < 0.46) {
-    c.setHSL(hsl.h, Math.min(0.75, Math.max(hsl.s, 0.36)), 0.48 + (hsl.l / 0.46) * 0.12);
-  }
-  return new THREE.Color(
-    Math.min(1, 0.22 + 0.69 * c.r + lift),
-    Math.min(1, 0.20 + 0.67 * c.g + lift),
-    Math.min(1, 0.16 + 0.67 * c.b + lift),
-  );
+export function scaleRgb(a: RGB, k: number): RGB {
+  return [Math.min(1, a[0] * k), Math.min(1, a[1] * k), Math.min(1, a[2] * k)];
 }
 
-/** Cor vibrante de uniforme/telhado (levanta facções muito escuras para que silhuetas nunca virem massa preta). */
+/**
+ * Calibra cores de facções para a paleta sofisticada do MustacheAI (como Cobre #f98a60,
+ * Jade #7ed7c0, Íris #d6aeec, Ouro #f0c45d): nunca vira preto nem neon berrante.
+ */
 export function vividTeamColor(hex: string): THREE.Color {
   const c = new THREE.Color(hex);
   const hsl = { h: 0, s: 0, l: 0 };
   c.getHSL(hsl);
-  if (hsl.l < 0.44) {
-    c.setHSL(hsl.h, Math.min(0.82, Math.max(hsl.s, 0.42)), 0.46 + (hsl.l / 0.44) * 0.12);
-  }
+  const s = Math.min(0.68, Math.max(hsl.s, 0.36));
+  const l = Math.min(0.68, Math.max(0.46, hsl.l < 0.44 ? 0.50 + hsl.l * 0.22 : hsl.l));
+  c.setHSL(hsl.h, s, l);
   return c;
 }
 
-// ---------------- Construtor 3D Low-Poly Facetado (port fiel de formas.mjs + render.mjs) ----------------
+/** Fórmula exata do MustacheAI para laje conquistada: `0.22 + 0.69 * rgb + brilho`. */
+export function arenaSlabTint(hex: string, lift = 0.08): THREE.Color {
+  const c = vividTeamColor(hex);
+  return new THREE.Color(
+    Math.min(1, 0.22 + 0.69 * c.r + lift),
+    Math.min(1, 0.20 + 0.67 * c.g + lift),
+    Math.min(1, 0.13 + 0.67 * c.b + lift),
+  );
+}
+
+// ---------------- Construtor 3D Low-Poly Facetado (port completo de render.mjs + formas.mjs + enlatados.mjs) ----------------
+
+export interface GeomOpts {
+  /**
+   * Camada do atlas MustacheAI:
+   * -1 = unlit nítido (olhos, bagas, placas);
+   *  0 = concreto liso; 1 = metal oxidado (brilho especular);
+   *  2/3 = lajes chanfradas com rebites/riscos; 4 = chapa corrugada;
+   *  5 = faixa de segurança diagonal; 7 = tecido/folhagem/pelo;
+   *  8 = fosco sem atlas (neve/piso); 8.30 = vidro âmbar luminoso;
+   *  9 = blocos chapados de personagem (+0.14); 10 = metal líquido.
+   */
+  tex?: number;
+  /** 0 = cor literal do vértice; 1 = cor principal da equipe; 0.55 = versão escura; 1.3 = versão clara. */
+  team?: number;
+  u?: number;
+  v?: number;
+  bottom?: boolean;
+  sides?: number;
+  tiltZ?: number;
+  rotY?: number;
+  caps?: boolean;
+}
 
 export class LowPolyBuilder {
   private pos: number[] = [];
   private norm: number[] = [];
   private uv: number[] = [];
   private col: number[] = [];
-  private unlit: number[] = [];
+  private texArr: number[] = [];
   private team: number[] = [];
 
   private pushVert(
@@ -84,14 +117,14 @@ export class LowPolyBuilder {
     u: number,
     v: number,
     color: RGB,
-    isUnlit: number,
+    tex: number,
     teamMask: number,
   ): void {
     this.pos.push(p[0], p[1], p[2]);
     this.norm.push(n[0], n[1], n[2]);
     this.uv.push(u, v);
     this.col.push(color[0], color[1], color[2]);
-    this.unlit.push(isUnlit);
+    this.texArr.push(tex);
     this.team.push(teamMask);
   }
 
@@ -101,7 +134,7 @@ export class LowPolyBuilder {
     c: readonly [number, number, number],
     d: readonly [number, number, number],
     color: RGB,
-    opts: { unlit?: number; team?: number; u?: number; v?: number } = {},
+    opts: GeomOpts = {},
   ): void {
     const lx = b[0] - a[0], ly = b[1] - a[1], lz = b[2] - a[2];
     const mx = c[0] - a[0], my = c[1] - a[1], mz = c[2] - a[2];
@@ -113,16 +146,16 @@ export class LowPolyBuilder {
     const n: [number, number, number] = [nx, ny, nz];
     const u = opts.u ?? 1;
     const v = opts.v ?? 1;
-    const ul = opts.unlit ?? 0;
+    const tx = opts.tex ?? 8;
     const tm = opts.team ?? 0;
 
-    this.pushVert(a, n, 0, 0, color, ul, tm);
-    this.pushVert(b, n, u, 0, color, ul, tm);
-    this.pushVert(c, n, u, v, color, ul, tm);
+    this.pushVert(a, n, 0, 0, color, tx, tm);
+    this.pushVert(b, n, u, 0, color, tx, tm);
+    this.pushVert(c, n, u, v, color, tx, tm);
 
-    this.pushVert(a, n, 0, 0, color, ul, tm);
-    this.pushVert(c, n, u, v, color, ul, tm);
-    this.pushVert(d, n, 0, v, color, ul, tm);
+    this.pushVert(a, n, 0, 0, color, tx, tm);
+    this.pushVert(c, n, u, v, color, tx, tm);
+    this.pushVert(d, n, 0, v, color, tx, tm);
   }
 
   public tri(
@@ -130,7 +163,7 @@ export class LowPolyBuilder {
     b: readonly [number, number, number],
     c: readonly [number, number, number],
     color: RGB,
-    opts: { unlit?: number; team?: number } = {},
+    opts: GeomOpts = {},
   ): void {
     const lx = b[0] - a[0], ly = b[1] - a[1], lz = b[2] - a[2];
     const mx = c[0] - a[0], my = c[1] - a[1], mz = c[2] - a[2];
@@ -139,24 +172,63 @@ export class LowPolyBuilder {
     let nz = lx * my - ly * mx;
     const len = Math.hypot(nx, ny, nz) || 1;
     const n: [number, number, number] = [nx / len, ny / len, nz / len];
-    const ul = opts.unlit ?? 0;
+    const tx = opts.tex ?? 8;
     const tm = opts.team ?? 0;
-    this.pushVert(a, n, 0, 0, color, ul, tm);
-    this.pushVert(b, n, 1, 0, color, ul, tm);
-    this.pushVert(c, n, 0.5, 1, color, ul, tm);
+    this.pushVert(a, n, 0, 0, color, tx, tm);
+    this.pushVert(b, n, 1, 0, color, tx, tm);
+    this.pushVert(c, n, 0.5, 1, color, tx, tm);
+  }
+
+  /** Quad orientado na direção da normal alvo `dir` (port direto de `face()` em lata.mjs). */
+  public face(
+    a: readonly [number, number, number],
+    b: readonly [number, number, number],
+    c: readonly [number, number, number],
+    d: readonly [number, number, number],
+    color: RGB,
+    dir: readonly [number, number, number],
+    opts: GeomOpts = {},
+  ): void {
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const w = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    const kx = u[1] * w[2] - u[2] * w[1];
+    const ky = u[2] * w[0] - u[0] * w[2];
+    const kz = u[0] * w[1] - u[1] * w[0];
+    if (kx * dir[0] + ky * dir[1] + kz * dir[2] >= 0) this.quad(a, b, c, d, color, opts);
+    else this.quad(d, c, b, a, color, opts);
+  }
+
+  public poly(pts: ReadonlyArray<readonly [number, number, number]>, color: RGB, opts: GeomOpts = {}): void {
+    if (pts.length < 3) return;
+    let cx = 0, cz = 0;
+    for (const p of pts) { cx += p[0]; cz += p[2]; }
+    cx /= pts.length; cz /= pts.length;
+    let maxR = 0.001;
+    for (const p of pts) maxR = Math.max(maxR, Math.hypot(p[0] - cx, p[2] - cz));
+    const uScale = opts.u ?? 1;
+    const vScale = opts.v ?? 1;
+    const tx = opts.tex ?? 8;
+    const tm = opts.team ?? 0;
+    const uvOf = (p: readonly [number, number, number]): [number, number] => [
+      0.5 + ((p[0] - cx) / (maxR * 2)) * uScale,
+      0.5 + ((p[2] - cz) / (maxR * 2)) * vScale,
+    ];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const a = pts[0], b = pts[i], c = pts[i + 1];
+      const lx = b[0] - a[0], ly = b[1] - a[1], lz = b[2] - a[2];
+      const mx = c[0] - a[0], my = c[1] - a[1], mz = c[2] - a[2];
+      let nx = ly * mz - lz * my, ny = lz * mx - lx * mz, nz = lx * my - ly * mx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      const n: [number, number, number] = [nx / len, ny / len, nz / len];
+      const [ua, va] = uvOf(a), [ub, vb] = uvOf(b), [uc, vc] = uvOf(c);
+      this.pushVert(a, n, ua, va, color, tx, tm);
+      this.pushVert(b, n, ub, vb, color, tx, tm);
+      this.pushVert(c, n, uc, vc, color, tx, tm);
+    }
   }
 
   /** Caixa facetada apoiada em y (base em y, topo em y + h). */
-  public box(
-    x: number,
-    y: number,
-    z: number,
-    w: number,
-    h: number,
-    d: number,
-    color: RGB,
-    opts: { unlit?: number; team?: number; u?: number; v?: number; bottom?: boolean } = {},
-  ): void {
+  public box(x: number, y: number, z: number, w: number, h: number, d: number, color: RGB, opts: GeomOpts = {}): void {
     const l = x - w / 2, r = x + w / 2;
     const b = y, t = y + h;
     const n = z - d / 2, f = z + d / 2;
@@ -165,9 +237,7 @@ export class LowPolyBuilder {
     this.quad([r, b, n], [l, b, n], [l, t, n], [r, t, n], color, opts);
     this.quad([l, b, n], [l, b, f], [l, t, f], [l, t, n], color, opts);
     this.quad([r, b, f], [r, b, n], [r, t, n], [r, t, f], color, opts);
-    if (opts.bottom) {
-      this.quad([l, b, n], [r, b, n], [r, b, f], [l, b, f], color, opts);
-    }
+    if (opts.bottom) this.quad([l, b, n], [r, b, n], [r, b, f], [l, b, f], color, opts);
   }
 
   /** Tronco/prisma facetado (equivalente direto ao `m.tronco` do MustacheAI). */
@@ -181,40 +251,108 @@ export class LowPolyBuilder {
     wz: number,
     h: number,
     color: RGB,
-    opts: { sides?: number; tiltZ?: number; unlit?: number; team?: number; capBottom?: boolean; rotY?: number } = {},
+    opts: GeomOpts = {},
   ): void {
     const sides = opts.sides ?? 8;
     const tiltZ = opts.tiltZ ?? 0;
     const rotY = opts.rotY ?? 0;
-    const cT = Math.cos(tiltZ);
-    const sT = Math.sin(tiltZ);
+    const cT = Math.cos(tiltZ), sT = Math.sin(tiltZ);
     const rot = (px: number, py: number, pz: number): [number, number, number] => {
       if (!tiltZ) return [x + px, y + py, z + pz];
       return [x + px * cT - py * sT, y + px * sT + py * cT, z + pz];
     };
     const topCenter = rot(0, h, 0);
     const botCenter = rot(0, 0, 0);
+    const uScale = opts.u ?? 1;
+    const vScale = opts.v ?? 1;
+    const tx = opts.tex ?? 8;
+    const tm = opts.team ?? 0;
+    const pushCapTri = (
+      p0: readonly [number, number, number],
+      p1: readonly [number, number, number],
+      p2: readonly [number, number, number],
+      uv0: readonly [number, number],
+      uv1: readonly [number, number],
+      uv2: readonly [number, number],
+    ) => {
+      const lx = p1[0] - p0[0], ly = p1[1] - p0[1], lz = p1[2] - p0[2];
+      const mx = p2[0] - p0[0], my = p2[1] - p0[1], mz = p2[2] - p0[2];
+      let nx = ly * mz - lz * my, ny = lz * mx - lx * mz, nz = lx * my - ly * mx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      const n: [number, number, number] = [nx / len, ny / len, nz / len];
+      this.pushVert(p0, n, uv0[0], uv0[1], color, tx, tm);
+      this.pushVert(p1, n, uv1[0], uv1[1], color, tx, tm);
+      this.pushVert(p2, n, uv2[0], uv2[1], color, tx, tm);
+    };
     for (let i = 0; i < sides; i++) {
       const a = rotY + (Math.PI * 2 * i) / sides;
       const b = rotY + (Math.PI * 2 * (i + 1)) / sides;
-      const A = rot(rx * Math.cos(a), 0, rz * Math.sin(a));
-      const B = rot(rx * Math.cos(b), 0, rz * Math.sin(b));
-      const D = rot(wx * Math.cos(a), h, wz * Math.sin(a));
-      const E = rot(wx * Math.cos(b), h, wz * Math.sin(b));
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const cb = Math.cos(b), sb = Math.sin(b);
+      const A = rot(rx * ca, 0, rz * sa);
+      const B = rot(rx * cb, 0, rz * sb);
+      const D = rot(wx * ca, h, wz * sa);
+      const E = rot(wx * cb, h, wz * sb);
       this.quad(B, A, D, E, color, opts);
-      if (wx > 0.002 || wz > 0.002) this.tri(topCenter, E, D, color, opts);
-      if (opts.capBottom && (rx > 0.002 || rz > 0.002)) this.tri(botCenter, A, B, color, opts);
+      const uvA: [number, number] = [0.5 + 0.40 * uScale * ca, 0.5 + 0.40 * vScale * sa];
+      const uvB: [number, number] = [0.5 + 0.40 * uScale * cb, 0.5 + 0.40 * vScale * sb];
+      if (wx > 0.002 || wz > 0.002) pushCapTri(topCenter, E, D, [0.5, 0.5], uvB, uvA);
+      if (opts.bottom && (rx > 0.002 || rz > 0.002)) pushCapTri(botCenter, A, B, [0.5, 0.5], uvA, uvB);
     }
   }
 
-  /** Cone/haste afunilada de `a` até `b` (equivalente ao `fuso` de `formas.mjs`). */
+  /** Anéis elípticos com faces planas e pontas fechadas (port 1:1 de `aneis()` de operarios.mjs e lata.mjs). */
+  public rings(
+    base: readonly [number, number, number],
+    profiles: ReadonlyArray<readonly [number, number, number, number?, number?]>,
+    color: RGB,
+    opts: GeomOpts = {},
+  ): void {
+    const seg = opts.sides ?? 10;
+    const caps = opts.caps ?? true;
+    const pts = profiles.map(([alt, rx, rz, dx = 0, dz = 0]) =>
+      Array.from({ length: seg }, (_, i): [number, number, number] => {
+        const t = ((i + 0.5) * 2 * Math.PI) / seg;
+        return [base[0] + dx + Math.cos(t) * rx, base[1] + alt, base[2] + dz + Math.sin(t) * rz];
+      }),
+    );
+    for (let i = 0; i < seg; i++) {
+      const k = (i + 1) % seg;
+      for (let j = 0; j < pts.length - 1; j++) {
+        this.quad(pts[j][k], pts[j][i], pts[j + 1][i], pts[j + 1][k], color, opts);
+      }
+      if (caps && i >= 1 && i < seg - 1) {
+        this.tri(pts[0][0], pts[0][i], pts[0][k], color, opts);
+        const top = pts[pts.length - 1];
+        this.tri(top[0], top[k], top[i], color, opts);
+      }
+    }
+  }
+
+  /** Ovoide esculpido facetado (port 1:1 de `ovo()` de operarios.mjs e lata.mjs). */
+  public ovoid(c: readonly [number, number, number], rx: number, ry: number, rz: number, color: RGB, opts: GeomOpts = {}): void {
+    this.rings(
+      c,
+      [
+        [-ry, 0.33 * rx, 0.36 * rz],
+        [-ry * 0.70, rx * 0.80, rz * 0.81],
+        [0, rx, rz],
+        [ry * 0.65, rx * 0.80, rz * 0.80],
+        [ry, 0.32 * rx, 0.32 * rz],
+      ],
+      color,
+      { sides: opts.sides ?? 10, ...opts },
+    );
+  }
+
+  /** Cone/haste afunilada de `a` até `b` (port 1:1 de `fuso` de formas.mjs). */
   public taper(
     a: readonly [number, number, number],
     b: readonly [number, number, number],
     r0: number,
     r1: number,
     color: RGB,
-    opts: { sides?: number; unlit?: number; team?: number } = {},
+    opts: GeomOpts = {},
   ): void {
     const sides = opts.sides ?? 6;
     const vx = b[0] - a[0], vy = b[1] - a[1], vz = b[2] - a[2];
@@ -237,28 +375,31 @@ export class LowPolyBuilder {
       return [o[0] + xx * ca + zx * sa, o[1] + xy * ca + zy * sa, o[2] + xz * ca + zz * sa];
     };
 
+    const uRep = opts.u ?? 1;
+    const vRep = opts.v ?? Math.max(1, len * 0.5);
+    const o2 = { ...opts, u: uRep, v: vRep };
     for (let i = 0; i < sides; i++) {
       const a0 = (i / sides) * Math.PI * 2;
       const a1 = ((i + 1) / sides) * Math.PI * 2;
-      this.quad(pt(a, r0, a1), pt(a, r0, a0), pt(b, r1, a0), pt(b, r1, a1), color, opts);
+      this.quad(pt(a, r0, a1), pt(a, r0, a0), pt(b, r1, a0), pt(b, r1, a1), color, o2);
       if (r1 > 0.004) this.tri(b, pt(b, r1, a1), pt(b, r1, a0), color, opts);
       if (r0 > 0.004) this.tri(a, pt(a, r0, a0), pt(a, r0, a1), color, opts);
     }
   }
 
-  /** Corrente articulada de fusos (chifres, picaretas, galhadas, foices). */
+  /** Corrente articulada de fusos (chifres, picaretas, galhadas, foices, fitas). */
   public chain(
     pts: ReadonlyArray<readonly [number, number, number]>,
     radii: readonly number[],
     color: RGB,
-    opts: { sides?: number; unlit?: number; team?: number } = {},
+    opts: GeomOpts = {},
   ): void {
     for (let i = 0; i < pts.length - 1; i++) {
       this.taper(pts[i], pts[i + 1], radii[i], radii[i + 1], color, opts);
     }
   }
 
-  /** Lâmina facetada em losango (machado, alabarda, espada). */
+  /** Lâmina em losango (port 1:1 de `losango` de formas.mjs). */
   public blade(
     base: readonly [number, number, number],
     tip: readonly [number, number, number],
@@ -266,7 +407,7 @@ export class LowPolyBuilder {
     width: number,
     thickness: number,
     color: RGB,
-    opts: { unlit?: number; team?: number } = {},
+    opts: GeomOpts = {},
   ): void {
     const mid: [number, number, number] = [
       base[0] + (tip[0] - base[0]) * 0.34,
@@ -292,7 +433,95 @@ export class LowPolyBuilder {
     }
   }
 
-  /** Desloca todos os vértices acumulados por (-px, -py, -pz) para fixar o pivô de articulação na origem. */
+  /** Tubulação industrial com flanges (port de `cano` em enlatados.mjs). */
+  public pipe(pts: ReadonlyArray<readonly [number, number, number]>, r: number, color: RGB): void {
+    const zinc: RGB = [0.54, 0.57, 0.55];
+    for (let i = 1; i < pts.length; i++) {
+      this.taper(pts[i - 1], pts[i], r, r, color, { tex: 1, sides: 8 });
+      if (i < pts.length - 1) {
+        const a = pts[i - 1], b = pts[i];
+        const l = Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]) || 1;
+        const ax = [(b[0] - a[0]) / l, (b[1] - a[1]) / l, (b[2] - a[2]) / l];
+        this.taper(
+          [b[0] - 0.10 * ax[0], b[1] - 0.10 * ax[1], b[2] - 0.10 * ax[2]],
+          [b[0] + 0.02 * ax[0], b[1] + 0.02 * ax[1], b[2] + 0.02 * ax[2]],
+          r * 1.24,
+          r * 1.24,
+          zinc,
+          { tex: 1, sides: 8 },
+        );
+      }
+    }
+  }
+
+  /** Placa arquitetônica com fonte bitmap 5×7 (port 1:1 de `placa()` em enlatados.mjs). */
+  public sign(txt: string, x: number, y: number, z: number, s: number, bg: RGB, fg: RGB): void {
+    const GLYPHS: Record<string, number[]> = {
+      A: [14, 17, 17, 31, 17, 17, 17], B: [30, 17, 17, 30, 17, 17, 30], C: [14, 17, 16, 16, 16, 17, 14],
+      D: [30, 17, 17, 17, 17, 17, 30], E: [31, 16, 16, 30, 16, 16, 31], F: [31, 16, 16, 30, 16, 16, 16],
+      G: [14, 17, 16, 23, 17, 17, 15], I: [14, 4, 4, 4, 4, 4, 14], L: [16, 16, 16, 16, 16, 16, 31],
+      M: [17, 27, 21, 21, 17, 17, 17], N: [17, 25, 21, 19, 17, 17, 17], O: [14, 17, 17, 17, 17, 17, 14],
+      P: [30, 17, 17, 30, 16, 16, 16], R: [30, 17, 17, 30, 20, 18, 17], S: [15, 16, 16, 14, 1, 1, 30],
+      T: [31, 4, 4, 4, 4, 4, 4], U: [17, 17, 17, 17, 17, 17, 14], V: [17, 17, 17, 17, 17, 10, 4],
+      '0': [14, 17, 19, 21, 25, 17, 14], '1': [4, 12, 4, 4, 4, 4, 14], '2': [14, 17, 1, 2, 4, 8, 31],
+      ' ': [0, 0, 0, 0, 0, 0, 0],
+    };
+    const w = (txt.length * 6 + 2) * s;
+    const h = 10.6 * s;
+    const frame: RGB = [0.11, 0.15, 0.17];
+    this.box(x, y, z, w + 0.08, h + 0.06, 0.08, frame, { tex: 1 });
+    this.box(x, y + 0.03, z + 0.042, w, h, 0.06, bg, { tex: 0 });
+    const left = x - ((txt.length * 6 - 1) * s) / 2;
+    for (let i = 0; i < txt.length; i++) {
+      const g = GLYPHS[txt[i]] ?? GLYPHS[' '];
+      g.forEach((bits, j) => {
+        for (let a = 0; a < 5;) {
+          if (!(bits & (16 >> a))) { a++; continue; }
+          let end = a + 1;
+          while (end < 5 && (bits & (16 >> end))) end++;
+          const xx = left + (i * 6 + a) * s;
+          const yy = y + (8.05 - j) * s;
+          this.quad([xx, yy, z + 0.085], [xx + (end - a) * s, yy, z + 0.085], [xx + (end - a) * s, yy + s, z + 0.085], [xx, yy + s, z + 0.085], fg, { tex: -1 });
+          a = end;
+        }
+      });
+    }
+  }
+
+  /** Caixote ripado de madeira (port 1:1 de `caixote()` em enlatados.mjs). */
+  public crate(x: number, y: number, z: number, w: number, d: number, h: number, open = false): void {
+    const w1: RGB = [0.43, 0.35, 0.28];
+    const w2: RGB = [0.49, 0.41, 0.34];
+    const w3: RGB = [0.33, 0.27, 0.22];
+    this.box(x, y, z, w, 0.07, d, w3, { tex: 1 });
+    for (let j = 0; j < 3; j++) {
+      const yy = y + 0.07 + (j * (h - 0.07)) / 3;
+      const sh = (h - 0.08) / 3 - 0.015;
+      for (const s of [-1, 1]) {
+        this.box(x, yy, z + s * (d / 2 - 0.045), w, sh, 0.08, j % 2 ? w2 : w1, { tex: 0 });
+        this.box(x + s * (w / 2 - 0.042), yy, z, 0.08, sh, d - 0.16, j % 2 ? w2 : w1, { tex: 0 });
+      }
+    }
+    for (const a of [-1, 1]) {
+      for (const c of [-1, 1]) {
+        this.box(x + a * (w / 2 - 0.07), y, z + c * (d / 2 - 0.03), 0.10, h, 0.07, w3, { tex: 1 });
+      }
+    }
+    if (!open) {
+      for (let j = 0; j < 4; j++) {
+        this.box(x + (j - 1.5) * w * 0.24, y + h - 0.04, z, w * 0.22, 0.05, d, j % 2 ? w1 : w2, { tex: 0 });
+      }
+    }
+  }
+
+  /** Luminária industrial com vidro âmbar fosco (`tex 8.30`, sem bloom — port de `luminaria()` em enlatados.mjs). */
+  public lamp(x: number, y: number, z: number): void {
+    const iron: RGB = [0.21, 0.25, 0.27];
+    const amber: RGB = [0.96, 0.59, 0.28];
+    this.prism(x, y, z, 0.22, 0.18, 0.07, 0.06, 0.14, iron, { tex: 1, sides: 8 });
+    this.prism(x, y - 0.075, z, 0.16, 0.13, 0.17, 0.14, 0.065, amber, { tex: 8.30, sides: 8 });
+  }
+
   public translate(dx: number, dy: number, dz: number): void {
     for (let i = 0; i < this.pos.length; i += 3) {
       this.pos[i] += dx;
@@ -307,13 +536,13 @@ export class LowPolyBuilder {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(this.norm, 3));
     g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setAttribute('aUnlit', new THREE.Float32BufferAttribute(this.unlit, 1));
+    g.setAttribute('aTex', new THREE.Float32BufferAttribute(this.texArr, 1));
     g.setAttribute('aTeam', new THREE.Float32BufferAttribute(this.team, 1));
     return g;
   }
 }
 
-// ---------------- Textura Procedural Nítida de Laje (idêntica às camadas 2/3 do MustacheAI) ----------------
+// ---------------- Atlas Procedural 1:1 do MustacheAI (8 camadas 64×64 com Nearest + Mipmap!) ----------------
 
 function makeTexRng(seed: number): () => number {
   let s = seed >>> 0;
@@ -325,163 +554,220 @@ function makeTexRng(seed: number): () => number {
   };
 }
 
-/**
- * Gera a laje arquitetônica 64×64 estilo MustacheAI:
- * borda chanfrada escura, 4 rebites de canto com pixel de brilho, micro-riscos e trinca discreta.
- * Funciona em Browser e Node (DataTexture puro, zero dependência de DOM Canvas).
- */
-export function createArenaSlabTexture(seed = 31125): THREE.DataTexture {
-  const TAM = 64;
-  const data = new Uint8Array(TAM * TAM * 4);
-  const rng = makeTexRng(seed);
-  const clamp255 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v | 0);
-
-  const put = (x: number, y: number, r: number, g: number, b: number) => {
-    if (x < 0 || x >= TAM || y < 0 || y >= TAM) return;
-    const off = (y * TAM + x) * 4;
-    data[off] = clamp255(r);
-    data[off + 1] = clamp255(g);
-    data[off + 2] = clamp255(b);
-    data[off + 3] = 255;
-  };
-
-  const line = (x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
-    const dx = Math.abs(x1 - x0);
-    const dy = Math.abs(y1 - y0);
-    const sx = x0 < x1 ? 1 : -1;
-    const sy = y0 < y1 ? 1 : -1;
-    let err = dx - dy;
-    let x = x0;
-    let y = y0;
-    for (let k = 0; k < 128; k++) {
-      put(x, y, rgb[0], rgb[1], rgb[2]);
-      if (x === x1 && y === y1) break;
-      const e2 = 2 * err;
-      if (e2 > -dy) { err -= dy; x += sx; }
-      if (e2 < dx) { err += dx; y += sy; }
-    }
-  };
-
-  const rect = (x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
-    for (let y = y0; y <= y1; y++) {
-      for (let x = x0; x <= x1; x++) put(x, y, rgb[0], rgb[1], rgb[2]);
-    }
-  };
-
-  // Nuvem suave 9×9 interpolada (mesma receita de render.mjs)
-  const cloud = new Float32Array(9 * 9);
-  for (let i = 0; i < cloud.length; i++) cloud[i] = 65 + rng() * 150;
-
-  for (let y = 0; y < TAM; y++) {
-    const fy = (y / (TAM - 1)) * 8;
-    const y0 = Math.floor(fy), y1 = Math.min(8, y0 + 1), ty = fy - y0;
-    for (let x = 0; x < TAM; x++) {
-      const fx = (x / (TAM - 1)) * 8;
-      const x0 = Math.floor(fx), x1 = Math.min(8, x0 + 1), tx = fx - x0;
-      const c =
-        (cloud[y0 * 9 + x0] * (1 - tx) + cloud[y0 * 9 + x1] * tx) * (1 - ty) +
-        (cloud[y1 * 9 + x0] * (1 - tx) + cloud[y1 * 9 + x1] * tx) * ty;
-      let v = 220 + (c - 140) * 0.22 + (rng() - 0.5) * 18;
-      const edge = Math.min(x, y, 63 - x, 63 - y);
-      v -= Math.max(0, 3 - edge) * 17;
-      put(x, y, v, v * 0.99, v * 0.96);
-    }
-  }
-
-  // Micro-riscos de desgaste na laje
-  const scratches: Array<[number, number, number]> = [
-    [164, 155, 134],
-    [198, 190, 170],
-    [126, 122, 110],
-    [176, 160, 134],
-  ];
-  for (let k = 0; k < 34; k++) {
-    const x = Math.floor(rng() * 64);
-    const y = Math.floor(rng() * 64);
-    const dx = 2 + Math.floor(rng() * 4);
-    const dy = Math.floor(rng() * 4) - 2;
-    line(x, y, x + dx, y + dy, scratches[Math.floor(rng() * scratches.length)]);
-  }
-
-  // 4 rebites chanfrados nos cantos + pequena junção gravada
-  const rivet: [number, number, number] = [112, 110, 96];
-  const glint: [number, number, number] = [230, 224, 200];
-  for (const [rx, ry] of [[5, 5], [58, 58], [58, 5], [5, 58]]) {
-    rect(rx - 1, ry - 1, rx + 1, ry + 1, rivet);
-    put(rx - 1, ry + 1, glint[0], glint[1], glint[2]);
-  }
-  line(0, 39, 6, 36, [144, 136, 122]);
-  line(6, 36, 12, 33, [144, 136, 122]);
-  line(14, 56, 28, 56, [164, 160, 142]);
-  line(14, 55, 26, 55, [224, 218, 196]);
-
-  const tex = new THREE.DataTexture(data, TAM, TAM, THREE.RGBAFormat);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.magFilter = THREE.NearestFilter;
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.generateMipmaps = true;
-  tex.needsUpdate = true;
-  return tex;
+export interface MustacheAtlasBundle {
+  smooth: THREE.DataTexture;     // camada 0
+  metal: THREE.DataTexture;      // camada 1 (metal oxidado + riscos)
+  slabA: THREE.DataTexture;      // camada 2 (laje chanfrada A + 4 rebites + trinca)
+  slabB: THREE.DataTexture;      // camada 3 (laje chanfrada B + 4 rebites + trinca)
+  corrugated: THREE.DataTexture; // camada 4 (chapa corrugada vertical + escorrido)
+  hazard: THREE.DataTexture;     // camada 5 (faixa diagonal de segurança)
+  fabric: THREE.DataTexture;     // camada 7 (trama de tecido / agulhas de pinheiro / pelo)
+  dispose: () => void;
 }
 
-// ---------------- Shader MustacheAI (cor chapada por face + aro nos atores + acabamento limpo) ----------------
+/**
+ * Gera exatamente as camadas do `gerarAtlasProcedural()` de `mustache-estacao/game/arena-appearance/render.mjs`,
+ * cada uma como DataTexture 64×64 dedicada com NearestFilter (nítido de perto) + LinearMipmapLinearFilter (liso ao longe).
+ */
+export function createMustacheAtlas(): MustacheAtlasBundle {
+  const TAM = 64;
+  const rng = makeTexRng(31125);
+  const clamp255 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v | 0);
+  const hexRgb = (hex: string): [number, number, number] => {
+    const n = parseInt(hex.slice(1), 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  };
+
+  const buildLayer = (camada: number): THREE.DataTexture => {
+    const data = new Uint8Array(TAM * TAM * 4);
+    const put = (x: number, y: number, r: number, g: number, b: number) => {
+      if (x < 0 || x >= TAM || y < 0 || y >= TAM) return;
+      const yy = TAM - 1 - y;
+      const off = (yy * TAM + x) * 4;
+      data[off] = clamp255(r);
+      data[off + 1] = clamp255(g);
+      data[off + 2] = clamp255(b);
+      data[off + 3] = 255;
+    };
+    const line = (x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+      const dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+      const sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+      let err = dx - dy, x = x0, y = y0;
+      for (let k = 0; k < 128; k++) {
+        put(x, y, rgb[0], rgb[1], rgb[2]);
+        if (x === x1 && y === y1) break;
+        const e2 = 2 * err;
+        if (e2 > -dy) { err -= dy; x += sx; }
+        if (e2 < dx) { err += dx; y += sy; }
+      }
+    };
+    const rect = (x0: number, y0: number, x1: number, y1: number, rgb: [number, number, number]) => {
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) put(x, y, rgb[0], rgb[1], rgb[2]);
+    };
+
+    const nuvem = new Float32Array(9 * 9);
+    for (let i = 0; i < nuvem.length; i++) nuvem[i] = 55 + rng() * 167;
+    const fatorNuvem = camada === 0 || camada === 7 ? 0.12 : camada === 2 || camada === 3 ? 0.24 : 0.53;
+    const fatorRuido = camada === 0 ? 5 : 13;
+
+    for (let y = 0; y < TAM; y++) {
+      const fy = (y / (TAM - 1)) * 8;
+      const y0 = Math.floor(fy), y1 = Math.min(8, y0 + 1), ty = fy - y0;
+      for (let x = 0; x < TAM; x++) {
+        const fx = (x / (TAM - 1)) * 8;
+        const x0 = Math.floor(fx), x1 = Math.min(8, x0 + 1), tx = fx - x0;
+        const c =
+          (nuvem[y0 * 9 + x0] * (1 - tx) + nuvem[y0 * 9 + x1] * tx) * (1 - ty) +
+          (nuvem[y1 * 9 + x0] * (1 - tx) + nuvem[y1 * 9 + x1] * tx) * ty;
+        let v = 216 + (c - 140) * fatorNuvem + (rng() - 0.5) * fatorRuido * 2;
+        if (camada === 4) {
+          const m = x % 8;
+          v -= m < 2 ? 67 : m === 2 ? 26 : 0;
+          v -= Math.max(0, 14 - y) * 2.7;
+        }
+        if (camada === 7) v += Math.cos((x + y / 4) / 3) * 13;
+        if (camada === 2 || camada === 3) {
+          const borda = Math.min(x, y, 63 - x, 63 - y);
+          v -= Math.max(0, 3 - borda) * 14;
+        }
+        put(x, y, v, v * 0.99, v * 0.94);
+      }
+    }
+
+    if (camada >= 1 && camada <= 4) {
+      const riscas = ['#a49b83', '#c8bda7', '#7c7666', '#b09d7b'].map(hexRgb);
+      for (let k = 0; k < 39; k++) {
+        const x = Math.floor(rng() * 64), y = Math.floor(rng() * 64);
+        const dx = 2 + Math.floor(rng() * 4), dy = Math.floor(rng() * 4) - 2;
+        line(x, y, x + dx, y + dy, riscas[Math.floor(rng() * riscas.length)]);
+      }
+      if (camada === 2 || camada === 3) {
+        const rebite = hexRgb('#74715e');
+        const brilho = hexRgb('#e3d8bc');
+        for (const [rx, ry] of [[4, 4], [59, 59], [59, 4], [4, 59]]) {
+          rect(rx - 1, ry - 1, rx + 1, ry + 1, rebite);
+          put(rx - 1, ry + 1, brilho[0], brilho[1], brilho[2]);
+        }
+        const trinca = hexRgb('#918877');
+        line(0, 39, 6, 36, trinca);
+        line(6, 36, 12, 33, trinca);
+        line(11, 56, 25, 56, hexRgb('#a7a38e'));
+        line(11, 55, 23, 55, hexRgb('#e0d9be'));
+      } else if (camada === 4) {
+        const escorrido = hexRgb('#96896f');
+        for (let k = 0; k < 12; k++) {
+          const x = Math.floor(rng() * 64), y = Math.floor(rng() * 12);
+          line(x, y, x, y + 3 + Math.floor(rng() * 13), escorrido);
+        }
+      }
+    }
+
+    if (camada === 5) {
+      const fundo = hexRgb('#c6a456');
+      const faixa = hexRgb('#484638');
+      for (let y = 0; y < TAM; y++) {
+        for (let x = 0; x < TAM; x++) {
+          const diag = (((x - y) % 22) + 22) % 22;
+          const cor = diag < 11 ? faixa : fundo;
+          put(x, y, cor[0], cor[1], cor[2]);
+        }
+      }
+    }
+
+    const tex = new THREE.DataTexture(data, TAM, TAM, THREE.RGBAFormat);
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    return tex;
+  };
+
+  const smooth = buildLayer(0);
+  const metal = buildLayer(1);
+  const slabA = buildLayer(2);
+  const slabB = buildLayer(3);
+  const corrugated = buildLayer(4);
+  const hazard = buildLayer(5);
+  const fabric = buildLayer(7);
+
+  return {
+    smooth,
+    metal,
+    slabA,
+    slabB,
+    corrugated,
+    hazard,
+    fabric,
+    dispose: () => {
+      smooth.dispose();
+      metal.dispose();
+      slabA.dispose();
+      slabB.dispose();
+      corrugated.dispose();
+      hazard.dispose();
+      fabric.dispose();
+    },
+  };
+}
+
+let cachedAtlas: MustacheAtlasBundle | null = null;
+export function getSharedMustacheAtlas(): MustacheAtlasBundle {
+  if (!cachedAtlas) cachedAtlas = createMustacheAtlas();
+  return cachedAtlas;
+}
+
+// ---------------- Shader 1:1 do MustacheAI (`FS_SRC` + `acabamento()` com vinheta!) ----------------
 
 export interface ArenaMaterialOptions {
-  slabMap?: THREE.Texture | null;
-  uvScale?: number;
+  atlas?: MustacheAtlasBundle;
   isActor?: boolean;
-  fogColor?: string;
+  useInstanceColor?: boolean;
+  tintAll?: boolean;
+  uvScale?: number;
   fogNear?: number;
   fogFar?: number;
-  /** Permite colorir lajes ou partes com `aTeam > 0` via `instanceColor` do InstancedMesh. */
-  useInstanceColor?: boolean;
-  /**
-   * true = multiplica a malha inteira por `instanceColor` (para lajes/terreno).
-   * false (padrão) = aplica `instanceColor` APENAS nas faces marcadas com `aTeam > 0`,
-   * mantendo pele, barba branca, aço, ouro, paredes creme e visores com suas cores literais!
-   */
-  tintAll?: boolean;
-  /** 1 = tom Bosque (frio/nórdico limpo), 0 = tom neutro/arquitetônico. */
-  bosqueTone?: number;
 }
 
 export function createArenaMaterial(opts: ArenaMaterialOptions = {}): THREE.ShaderMaterial {
-  const fogCol = new THREE.Color(opts.fogColor ?? '#8da4b5');
-  return new THREE.ShaderMaterial({
+  const atlas = opts.atlas ?? getSharedMustacheAtlas();
+  const mat = new THREE.ShaderMaterial({
     uniforms: {
-      uSlabMap: { value: opts.slabMap ?? null },
-      uUseSlab: { value: opts.slabMap ? 1.0 : 0.0 },
+      uTex0: { value: atlas.smooth },
+      uTex1: { value: atlas.metal },
+      uTex2: { value: atlas.slabA },
+      uTex3: { value: atlas.slabB },
+      uTex4: { value: atlas.corrugated },
+      uTex5: { value: atlas.hazard },
+      uTex7: { value: atlas.fabric },
       uUvScale: { value: opts.uvScale ?? 1.0 },
       uIsActor: { value: opts.isActor ? 1.0 : 0.0 },
       uUseInstColor: { value: opts.useInstanceColor ? 1.0 : 0.0 },
       uTintAll: { value: opts.tintAll ? 1.0 : 0.0 },
-      uBosqueTone: { value: opts.bosqueTone ?? 1.0 },
-      uFogColor: { value: fogCol },
-      uFogNear: { value: opts.fogNear ?? 34.0 },
-      uFogFar: { value: opts.fogFar ?? 115.0 },
+      uRes: SHARED_ARENA_RES,
+      uFogNear: { value: opts.fogNear ?? 28.0 },
+      uFogFar: { value: opts.fogFar ?? 76.0 },
     },
     vertexShader: /* glsl */ `
-      attribute float aUnlit;
+      attribute float aTex;
       attribute float aTeam;
       varying vec3 vNormalW;
       varying vec3 vColor;
       varying vec2 vUv;
-      varying float vUnlit;
+      varying float vTex;
       varying float vDist;
       uniform float uUseInstColor;
       uniform float uTintAll;
 
       void main() {
         vUv = uv;
-        vUnlit = aUnlit;
+        vTex = aTex;
 
         vec3 baseCol = color;
         #ifdef USE_INSTANCING_COLOR
           if (uUseInstColor > 0.5) {
             if (aTeam > 0.05) {
-              // aTeam controla o papel da cor da equipe naquela peça do boneco/prédio:
-              // ~1.0 = cor principal do time, ~0.55 = versão escura (calça/bainha), ~1.3 = destaque claro
               vec3 teamTint = instanceColor;
               if (aTeam < 0.75) {
                 baseCol = teamTint * (0.48 + aTeam * 0.42);
@@ -511,65 +797,103 @@ export function createArenaMaterial(opts: ArenaMaterialOptions = {}): THREE.Shad
       }
     `,
     fragmentShader: /* glsl */ `
-      uniform sampler2D uSlabMap;
-      uniform float uUseSlab;
+      uniform sampler2D uTex0;
+      uniform sampler2D uTex1;
+      uniform sampler2D uTex2;
+      uniform sampler2D uTex3;
+      uniform sampler2D uTex4;
+      uniform sampler2D uTex5;
+      uniform sampler2D uTex7;
       uniform float uUvScale;
       uniform float uIsActor;
-      uniform float uBosqueTone;
-      uniform vec3 uFogColor;
+      uniform vec2 uRes;
       uniform float uFogNear;
       uniform float uFogFar;
 
       varying vec3 vNormalW;
       varying vec3 vColor;
       varying vec2 vUv;
-      varying float vUnlit;
+      varying float vTex;
       varying float vDist;
 
-      vec3 finishColor(vec3 c) {
+      // Acabamento 1:1 do MustacheAI Bosque da Vigília (FS_SRC de render.mjs):
+      // tom alpino esfriado, curva S de contraste e vinheta cinematográfica fixa.
+      vec3 acabamento(vec3 c) {
         float lum = dot(c, vec3(0.299, 0.587, 0.114));
-        if (uBosqueTone > 0.5) {
-          c = mix(c, lum * vec3(0.84, 0.95, 1.06), 0.14) * vec3(0.97, 0.99, 1.03);
-        }
+        c = mix(c, lum * vec3(0.80, 0.93, 1.08), 0.20) * vec3(0.95, 0.98, 1.04);
         c = clamp(c, 0.0, 1.0);
-        // Curva S limpa do MustacheAI: destaca planos sem brilho artificial nem bloom
-        return mix(c, c * c * (3.0 - 2.0 * c), 0.24);
+        c = mix(c, c * c * (3.0 - 2.0 * c), 0.28);
+        vec2 d = gl_FragCoord.xy / max(uRes, vec2(1.0)) - vec2(0.5, 0.48);
+        return c * (1.0 - 0.34 * smoothstep(0.30, 0.85, length(d * vec2(1.0, 0.82))));
+      }
+
+      vec3 sampleAtlas(vec2 uv, float layer) {
+        int id = int(floor(layer + 0.5));
+        if (id == 0) return texture2D(uTex0, uv).rgb;
+        if (id == 1) return texture2D(uTex1, uv).rgb;
+        if (id == 2) return texture2D(uTex2, uv).rgb;
+        if (id == 3) return texture2D(uTex3, uv).rgb;
+        if (id == 4) return texture2D(uTex4, uv).rgb;
+        if (id == 5) return texture2D(uTex5, uv).rgb;
+        return texture2D(uTex7, uv).rgb;
       }
 
       void main() {
-        if (vUnlit > 0.5) {
-          gl_FragColor = vec4(finishColor(vColor), 1.0);
+        if (vTex > 8.22 && vTex < 8.40) {
+          // Vidro âmbar fosco das luminárias e janelas (enlatados.mjs, sem bloom)
+          gl_FragColor = vec4(acabamento(vColor * vec3(1.14, 0.98, 0.85)), 1.0);
           return;
         }
-        vec3 tex = uUseSlab > 0.5 ? texture2D(uSlabMap, vUv * uUvScale).rgb : vec3(1.0);
+        if (vTex < -0.5) {
+          // Bagas, olhos, placas e indicadores sempre nítidos
+          gl_FragColor = vec4(acabamento(vColor), 1.0);
+          return;
+        }
+        bool soloNevado = vTex > 7.5 && vTex < 8.5;
+        bool chapado = vTex > 8.5;
+        vec3 tex = (soloNevado || chapado) ? vec3(1.0) : sampleAtlas(vUv * uUvScale, vTex);
+
         vec3 n = normalize(vNormalW);
-        // Sol único alto à esquerda (idêntico ao FS_SRC de render.mjs)
         vec3 solDir = normalize(vec3(-4.0, 9.0, 4.0));
         float ndl = max(dot(n, solDir), 0.0);
-        vec3 luz = vec3(0.45, 0.49, 0.54) + vec3(0.64, 0.68, 0.66) * ndl;
+        // Luz exata do Bosque da Vigília
+        vec3 luz = vec3(0.41, 0.45, 0.49) + vec3(0.64, 0.68, 0.66) * ndl;
         vec3 cor = tex * vColor * luz;
-        // Rebote frio nas faces em sombra (dá volume arquitetônico sem sujar cor)
-        cor += vec3(0.024, 0.044, 0.056) * (1.0 - ndl);
+
+        // Brilho especular em metal oxidado (tex 1) + rebote frio na sombra
+        float metal = 1.0 - step(0.49, abs(vTex - 1.0));
+        float brilho = pow(max(0.0, dot(n, normalize(vec3(-0.32, 0.88, 0.43)))), 12.0);
+        cor += metal * brilho * vec3(0.24, 0.15, 0.07) + vec3(0.025, 0.047, 0.054) * (1.0 - ndl);
+
+        // Roupas e folhagens mantêm legibilidade no clima mais sóbrio do Bosque
+        if (vTex > 6.5 && !soloNevado) cor += vColor * (chapado ? 0.14 : 0.24);
+        // Metal líquido (Slime Cobre, tex 10)
+        if (vTex > 9.5) cor += brilho * vec3(0.55, 0.42, 0.30) + vColor * 0.06;
 
         if (uIsActor > 0.5) {
-          // Levantamento sutil de cor + aro de luz atrás das peças (separa silhueta sobre lajes)
-          cor += vColor * 0.13;
-          vec3 eyeDir = normalize(vec3(0.06, 0.74, 0.66));
-          float rim = pow(1.0 - max(dot(n, eyeDir), 0.0), 2.6);
-          cor += rim * vec3(0.26, 0.36, 0.46) * 0.52;
+          vec3 olho = normalize(vec3(0.04, 0.76, 0.64));
+          float aro = pow(1.0 - max(dot(n, olho), 0.0), 2.6);
+          cor += aro * vec3(0.30, 0.42, 0.55) * 0.45;
         }
 
-        float fogT = clamp((vDist - uFogNear) / max(1.0, uFogFar - uFogNear), 0.0, 0.32);
-        cor = mix(cor, uFogColor, fogT);
-        gl_FragColor = vec4(finishColor(cor), 1.0);
+        // Névoa escura de profundidade PS1/PS2 do Bosque da Vigília
+        float nevoa = clamp((vDist - uFogNear) / max(1.0, uFogFar - uFogNear), 0.0, 0.34);
+        cor = mix(cor, vec3(0.055, 0.078, 0.088), nevoa);
+        gl_FragColor = vec4(acabamento(cor), 1.0);
       }
     `,
     vertexColors: true,
     toneMapped: false,
   });
+  mat.onBeforeRender = (renderer) => {
+    if (renderer && typeof renderer.getDrawingBufferSize === 'function') {
+      renderer.getDrawingBufferSize(SHARED_ARENA_RES.value);
+    }
+  };
+  return mat;
 }
 
-// ---------------- Disco de Sombra de Contato (12 lados, zero acne de shadow map) ----------------
+// ---------------- Disco de Sombra de Contato (1:1 `render.mjs`) ----------------
 
 export function createContactShadowDiscGeo(): THREE.BufferGeometry {
   const g = new THREE.CircleGeometry(0.5, 12);
@@ -579,666 +903,377 @@ export function createContactShadowDiscGeo(): THREE.BufferGeometry {
 
 export function createContactShadowMaterial(): THREE.MeshBasicMaterial {
   return new THREE.MeshBasicMaterial({
-    color: new THREE.Color(0.06, 0.09, 0.11),
+    color: new THREE.Color(0.06, 0.09, 0.10),
     transparent: true,
-    opacity: 0.48,
+    opacity: 0.55,
     depthWrite: false,
     toneMapped: false,
   });
 }
 
-// ---------------- Entorno Bosque da Vigília (Pinheiros 3-cones, Arbustos, Animais Low-Poly) ----------------
+// ---------------- Entorno Bosque da Vigília 1:1 (port exato de bosque.mjs COM texturas do atlas!) ----------------
 
 const C_BARK: RGB = [0.34, 0.24, 0.17];
-const C_PINE: RGB = [0.24, 0.39, 0.31];
-const C_PINE_LIGHT: RGB = [0.31, 0.46, 0.36];
-const C_SNOW: RGB = [0.80, 0.86, 0.91];
-const C_FROST: RGB = [0.64, 0.74, 0.80];
-const C_BERRY_RUBY: RGB = [0.94, 0.20, 0.26];
-const C_BERRY_ORANGE: RGB = [0.98, 0.38, 0.22];
-const C_ICE_POND: RGB = [0.38, 0.53, 0.67];
-const C_ICE_GLINT: RGB = [0.53, 0.68, 0.79];
+const C_PINE: RGB = [0.25, 0.39, 0.31];
+const C_PINE_CLARO: RGB = [0.32, 0.46, 0.36];
+const C_NEVE: RGB = [0.75, 0.82, 0.87];
+const C_GEADA: RGB = [0.59, 0.69, 0.75];
+const C_LAGO: RGB = [0.38, 0.52, 0.66];
+const C_GELO: RGB = [0.49, 0.63, 0.74];
+const C_BAGA_RUBI: RGB = [0.94, 0.20, 0.26];
+const C_BAGA_CLARA: RGB = [0.98, 0.38, 0.22];
 
-/** Pinheiro em 3 cones facetados com capa de neve (marca registrada do Bosque da Vigília). */
+/** Pinheiro 1:1 do Bosque da Vigília: casca `tex 1`, 3 copas `tex 7` e capa de neve granulada `tex 3`! */
 export function buildBosquePine(b: LowPolyBuilder, x: number, y: number, z: number, h: number): void {
-  b.prism(x, y, z, 0.18, 0.20, 0.13, 0.13, h * 0.52, C_BARK, { sides: 6 });
+  b.prism(x, y, z, 0.20, 0.22, 0.15, 0.15, h * 0.55, C_BARK, { tex: 1, sides: 6 });
   for (let k = 0; k < 3; k++) {
-    const r = h * (0.29 - 0.055 * k);
-    const py = y + h * (0.16 + 0.21 * k);
-    b.prism(x, py, z, r, r, 0.02, 0.02, h * 0.44, k === 1 ? C_PINE_LIGHT : C_PINE, { sides: 6 });
-    b.prism(x, py + h * 0.12, z, r * 0.77, r * 0.77, 0.012, 0.012, h * 0.33, k === 0 ? C_FROST : C_SNOW, { sides: 6 });
+    const r = h * (0.28 - 0.055 * k);
+    const py = y + 0.36 + h * (0.19 + 0.20 * k);
+    b.prism(x, py, z, r, r, 0.02, 0.02, h * 0.45, C_PINE, { tex: 7, sides: 6 });
+    b.prism(x, py + h * 0.11, z, r * 0.79, r * 0.79, 0.01, 0.01, h * 0.35, k === 0 ? C_GEADA : C_NEVE, { tex: 3, sides: 6 });
   }
 }
 
-/** Arbusto low-poly com bagas cúbicas vermelhas nítidas. */
-export function buildBerryBush(b: LowPolyBuilder, x: number, y: number, z: number, scale = 1, variant = 0): void {
-  const leaf = variant % 2 === 0 ? C_PINE_LIGHT : C_PINE;
-  const berry = variant % 2 === 0 ? C_BERRY_RUBY : C_BERRY_ORANGE;
-  b.prism(x, y, z, 0.44 * scale, 0.40 * scale, 0.32 * scale, 0.28 * scale, 0.44 * scale, leaf, { sides: 6 });
-  b.prism(x - 0.22 * scale, y, z + 0.12 * scale, 0.28 * scale, 0.26 * scale, 0.18 * scale, 0.18 * scale, 0.32 * scale, C_PINE, { sides: 6 });
-  b.prism(x + 0.24 * scale, y, z - 0.10 * scale, 0.29 * scale, 0.27 * scale, 0.20 * scale, 0.18 * scale, 0.35 * scale, C_PINE_LIGHT, { sides: 6 });
-  b.prism(x - 0.06 * scale, y + 0.37 * scale, z - 0.06 * scale, 0.26 * scale, 0.23 * scale, 0.18 * scale, 0.16 * scale, 0.075 * scale, C_SNOW, { sides: 6 });
-  const pts: Array<[number, number, number]> = [
-    [-0.22, 0.31, 0.19],
-    [0.04, 0.43, 0.22],
-    [0.24, 0.33, 0.12],
-    [-0.10, 0.40, -0.14],
-    [0.16, 0.38, -0.16],
+/** Arbusto com bagas rubi 1:1 do Bosque da Vigília (`tex 7`, geada `tex 3`, bagas `tex -1`). */
+export function buildBerryBush(b: LowPolyBuilder, x: number, y: number, z: number, esc = 1, variante = 0): void {
+  const corFolha = variante % 2 === 0 ? C_PINE_CLARO : C_PINE;
+  const corBaga = variante % 2 === 0 ? C_BAGA_RUBI : C_BAGA_CLARA;
+  b.prism(x, y, z, 0.44 * esc, 0.40 * esc, 0.32 * esc, 0.28 * esc, 0.44 * esc, corFolha, { tex: 7, sides: 6 });
+  b.prism(x - 0.22 * esc, y, z + 0.12 * esc, 0.28 * esc, 0.26 * esc, 0.18 * esc, 0.18 * esc, 0.32 * esc, C_PINE, { tex: 7, sides: 6 });
+  b.prism(x + 0.24 * esc, y, z - 0.10 * esc, 0.29 * esc, 0.27 * esc, 0.20 * esc, 0.18 * esc, 0.35 * esc, C_PINE_CLARO, { tex: 7, sides: 6 });
+  b.prism(x - 0.06 * esc, y + 0.37 * esc, z - 0.06 * esc, 0.27 * esc, 0.24 * esc, 0.19 * esc, 0.17 * esc, 0.075 * esc, C_NEVE, { tex: 3, sides: 6 });
+  b.prism(x + 0.25 * esc, y + 0.29 * esc, z - 0.13 * esc, 0.18 * esc, 0.16 * esc, 0.12 * esc, 0.10 * esc, 0.065 * esc, C_GEADA, { tex: 3, sides: 6 });
+  const pontos: Array<[number, number, number]> = [
+    [-0.22, 0.31, 0.19], [0.04, 0.43, 0.22], [0.24, 0.33, 0.12],
+    [-0.10, 0.40, -0.14], [0.16, 0.38, -0.16], [-0.28, 0.22, 0.02], [0.29, 0.25, -0.05],
   ];
-  pts.forEach(([bx, by, bz], i) => {
-    b.box(x + bx * scale, y + by * scale, z + bz * scale, 0.10 * scale, 0.10 * scale, 0.10 * scale, i % 2 === 0 ? berry : C_BERRY_ORANGE, { unlit: 1 });
+  pontos.forEach(([bx, by, bz], i) => {
+    b.box(x + bx * esc, y + by * esc, z + bz * esc, 0.095 * esc, 0.095 * esc, 0.095 * esc, i % 3 === 0 ? C_BAGA_CLARA : corBaga, { tex: -1 });
   });
 }
 
-/** Mancha de gelo / lagoa congelada facetada (com degraus em Y para zero z-fighting). */
+/** Mancha de neve/geada facetada 1:1 do Bosque (`tex 3`). */
+export function buildSnowPatch(b: LowPolyBuilder, x: number, y: number, z: number, rx: number, rz: number, frosty = false): void {
+  b.prism(x, y, z, rx, rz, rx * 0.88, rz * 0.86, 0.025, frosty ? C_GEADA : C_NEVE, { tex: 3, sides: 7 });
+}
+
+/** Lagoa congelada em 3 degraus (neve, lago, gelo — `tex 3`, zero z-fighting!). */
 export function buildGlacialPond(b: LowPolyBuilder, x: number, y: number, z: number, rx: number, rz: number): void {
-  b.prism(x, y, z, rx + 0.28, rz + 0.22, (rx + 0.28) * 0.9, (rz + 0.22) * 0.9, 0.025, C_SNOW, { sides: 7 });
-  b.prism(x, y + 0.026, z, rx, rz, rx * 0.92, rz * 0.92, 0.024, C_ICE_POND, { sides: 7 });
-  b.prism(x + rx * 0.22, y + 0.052, z - rz * 0.18, rx * 0.5, rz * 0.42, rx * 0.44, rz * 0.38, 0.022, C_ICE_GLINT, { sides: 7 });
+  b.prism(x, y, z, rx + 0.25, rz + 0.20, (rx + 0.25) * 0.88, (rz + 0.20) * 0.86, 0.025, C_NEVE, { tex: 3, sides: 7 });
+  b.prism(x, y + 0.017, z, rx, rz, rx * 0.88, rz * 0.86, 0.025, C_LAGO, { tex: 3, sides: 7 });
+  b.prism(x + rx * 0.24, y + 0.047, z - rz * 0.20, rx * 0.52, rz * 0.43, rx * 0.46, rz * 0.38, 0.025, C_GELO, { tex: 3, sides: 7 });
 }
 
 function rot2(lx: number, lz: number, c: number, s: number): [number, number] {
   return [lx * c + lz * s, -lx * s + lz * c];
 }
 
-/** Cervo low-poly do Bosque. */
 export function buildLowPolyDeer(b: LowPolyBuilder, x: number, y: number, z: number, ang: number, antlers = true): void {
   const c = Math.cos(ang), s = Math.sin(ang);
   const pt = (lx: number, ly: number, lz: number): [number, number, number] => {
     const [rx, rz] = rot2(lx, lz, c, s);
     return [x + rx, y + ly, z + rz];
   };
-  const fur: RGB = [0.58, 0.40, 0.26];
-  const cream: RGB = [0.86, 0.80, 0.68];
-  const dark: RGB = [0.20, 0.15, 0.12];
+  const pelo: RGB = [0.58, 0.40, 0.26];
+  const claro: RGB = [0.84, 0.78, 0.66];
+  const galho: RGB = [0.82, 0.76, 0.60];
+  const escuro: RGB = [0.22, 0.17, 0.14];
   for (const [lx, lz] of [[-0.16, -0.28], [0.16, -0.28], [-0.15, 0.26], [0.15, 0.26]]) {
-    b.taper(pt(lx, 0, lz), pt(lx, 0.62, lz), 0.052, 0.048, fur, { sides: 5 });
+    b.taper(pt(lx, 0, lz), pt(lx, 0.62, lz), 0.052, 0.052, pelo, { tex: 7, sides: 5 });
   }
-  b.taper(pt(0, 0.64, -0.34), pt(0, 0.67, 0.34), 0.21, 0.20, fur, { sides: 6 });
+  b.taper(pt(0, 0.64, -0.34), pt(0, 0.67, 0.34), 0.21, 0.21, pelo, { tex: 7, sides: 6 });
   const [tx, tz] = rot2(0, -0.42, c, s);
-  b.box(x + tx, y + 0.66, z + tz, 0.12, 0.14, 0.12, cream);
-  b.taper(pt(0, 0.70, 0.26), pt(0, 1.12, 0.44), 0.11, 0.095, fur, { sides: 6 });
-  b.taper(pt(0, 1.12, 0.36), pt(0, 1.07, 0.66), 0.10, 0.075, fur, { sides: 6 });
+  b.box(x + tx, y + 0.68, z + tz, 0.12, 0.14, 0.12, claro, { tex: 7 });
+  b.taper(pt(0, 0.70, 0.26), pt(0, 1.12, 0.44), 0.11, 0.10, pelo, { tex: 7, sides: 6 });
+  b.taper(pt(0, 1.12, 0.36), pt(0, 1.07, 0.66), 0.10, 0.085, pelo, { tex: 7, sides: 6 });
   const [fx, fz] = rot2(0, 0.68, c, s);
-  b.box(x + fx, y + 1.02, z + fz, 0.09, 0.08, 0.08, dark);
-  for (const side of [-1, 1]) {
-    b.taper(pt(side * 0.07, 1.18, 0.38), pt(side * 0.19, 1.32, 0.32), 0.038, 0.02, fur, { sides: 4 });
+  b.box(x + fx, y + 1.02, z + fz, 0.09, 0.08, 0.08, escuro, { tex: 0 });
+  for (const lado of [-1, 1]) {
+    b.taper(pt(lado * 0.07, 1.18, 0.38), pt(lado * 0.19, 1.32, 0.32), 0.038, 0.02, pelo, { tex: 7, sides: 4 });
     if (antlers) {
-      b.taper(pt(side * 0.06, 1.20, 0.42), pt(side * 0.24, 1.58, 0.36), 0.032, 0.022, cream, { sides: 5 });
-      b.taper(pt(side * 0.16, 1.40, 0.40), pt(side * 0.34, 1.50, 0.50), 0.024, 0.014, cream, { sides: 4 });
+      b.taper(pt(lado * 0.06, 1.20, 0.42), pt(lado * 0.24, 1.56, 0.36), 0.032, 0.025, galho, { tex: 2, sides: 5 });
+      b.taper(pt(lado * 0.15, 1.38, 0.40), pt(lado * 0.32, 1.48, 0.50), 0.024, 0.015, galho, { tex: 2, sides: 4 });
+      b.taper(pt(lado * 0.20, 1.48, 0.38), pt(lado * 0.14, 1.66, 0.44), 0.022, 0.012, galho, { tex: 2, sides: 4 });
     }
   }
 }
 
-/** Raposa laranja low-poly do Bosque. */
 export function buildLowPolyFox(b: LowPolyBuilder, x: number, y: number, z: number, ang: number): void {
   const c = Math.cos(ang), s = Math.sin(ang);
   const pt = (lx: number, ly: number, lz: number): [number, number, number] => {
     const [rx, rz] = rot2(lx, lz, c, s);
     return [x + rx, y + ly, z + rz];
   };
-  const orange: RGB = [0.87, 0.40, 0.16];
-  const white: RGB = [0.94, 0.90, 0.82];
-  const paw: RGB = [0.18, 0.14, 0.13];
+  const laranja: RGB = [0.85, 0.39, 0.16];
+  const branco: RGB = [0.93, 0.89, 0.80];
+  const pata: RGB = [0.19, 0.15, 0.14];
   for (const [lx, lz] of [[-0.11, -0.18], [0.11, -0.18], [-0.11, 0.18], [0.11, 0.18]]) {
-    b.taper(pt(lx, 0, lz), pt(lx, 0.28, lz), 0.042, 0.038, paw, { sides: 5 });
+    b.taper(pt(lx, 0, lz), pt(lx, 0.28, lz), 0.042, 0.042, pata, { tex: 7, sides: 5 });
   }
-  b.taper(pt(0, 0.30, -0.24), pt(0, 0.32, 0.24), 0.145, 0.14, orange, { sides: 6 });
-  b.taper(pt(0, 0.33, 0.16), pt(0, 0.48, 0.30), 0.105, 0.09, white, { sides: 5 });
-  b.taper(pt(0, 0.48, 0.24), pt(0, 0.44, 0.52), 0.09, 0.05, orange, { sides: 5 });
-  for (const side of [-1, 1]) {
-    b.taper(pt(side * 0.07, 0.54, 0.28), pt(side * 0.11, 0.72, 0.26), 0.036, 0.015, orange, { sides: 4 });
+  b.taper(pt(0, 0.30, -0.24), pt(0, 0.32, 0.24), 0.145, 0.145, laranja, { tex: 7, sides: 6 });
+  b.taper(pt(0, 0.33, 0.16), pt(0, 0.48, 0.30), 0.105, 0.10, branco, { tex: 7, sides: 5 });
+  b.taper(pt(0, 0.48, 0.24), pt(0, 0.44, 0.50), 0.088, 0.055, laranja, { tex: 7, sides: 5 });
+  const [fx, fz] = rot2(0, 0.52, c, s);
+  b.box(x + fx, y + 0.41, z + fz, 0.06, 0.06, 0.06, pata, { tex: 0 });
+  for (const lado of [-1, 1]) {
+    b.taper(pt(lado * 0.07, 0.54, 0.28), pt(lado * 0.11, 0.70, 0.26), 0.036, 0.018, laranja, { tex: 7, sides: 4 });
   }
-  b.taper(pt(0, 0.32, -0.22), pt(0.06, 0.42, -0.56), 0.095, 0.085, orange, { sides: 6 });
-  b.taper(pt(0.06, 0.42, -0.52), pt(0.09, 0.48, -0.70), 0.075, 0.025, white, { sides: 5 });
+  b.taper(pt(0, 0.32, -0.22), pt(0.06, 0.42, -0.56), 0.095, 0.085, laranja, { tex: 7, sides: 6 });
+  b.taper(pt(0.06, 0.42, -0.52), pt(0.09, 0.48, -0.68), 0.072, 0.025, branco, { tex: 7, sides: 5 });
 }
 
-/** Coruja rechonchuda no toco com olhos dourados luminosos. */
 export function buildLowPolyOwl(b: LowPolyBuilder, x: number, y: number, z: number): void {
-  const body: RGB = [0.62, 0.54, 0.44];
-  const chest: RGB = [0.87, 0.83, 0.73];
-  const eye: RGB = [0.98, 0.82, 0.22];
-  const beak: RGB = [0.85, 0.56, 0.16];
-  b.prism(x, y, z, 0.28, 0.26, 0.23, 0.23, 0.48, C_BARK, { sides: 7 });
-  b.prism(x, y + 0.46, z, 0.20, 0.18, 0.16, 0.15, 0.36, body, { sides: 7 });
-  b.box(x, y + 0.52, z + 0.13, 0.18, 0.22, 0.06, chest);
-  b.prism(x, y + 0.80, z, 0.16, 0.15, 0.13, 0.12, 0.19, body, { sides: 7 });
-  for (const side of [-1, 1]) {
-    b.box(x + side * 0.068, y + 0.86, z + 0.13, 0.065, 0.065, 0.04, eye, { unlit: 1 });
-    b.taper([x + side * 0.09, y + 0.96, z], [x + side * 0.14, y + 1.08, z - 0.02], 0.028, 0.015, body, { sides: 4 });
+  const corpo: RGB = [0.64, 0.56, 0.46];
+  const peito: RGB = [0.87, 0.83, 0.73];
+  const olho: RGB = [0.98, 0.80, 0.22];
+  const bico: RGB = [0.85, 0.58, 0.18];
+  b.prism(x, y, z, 0.26, 0.25, 0.22, 0.22, 0.48, C_BARK, { tex: 1, sides: 7 });
+  b.prism(x, y + 0.46, z, 0.19, 0.17, 0.16, 0.15, 0.36, corpo, { tex: 7, sides: 7 });
+  b.box(x, y + 0.53, z + 0.13, 0.18, 0.22, 0.06, peito, { tex: 7 });
+  b.prism(x, y + 0.80, z, 0.15, 0.14, 0.13, 0.12, 0.18, corpo, { tex: 7, sides: 7 });
+  for (const lado of [-1, 1]) {
+    b.box(x + lado * 0.065, y + 0.86, z + 0.125, 0.06, 0.06, 0.04, olho, { tex: -1 });
+    b.taper([x + lado * 0.09, y + 0.96, z], [x + lado * 0.14, y + 1.06, z - 0.02], 0.028, 0.016, corpo, { tex: 7, sides: 4 });
   }
-  b.box(x, y + 0.82, z + 0.14, 0.05, 0.05, 0.06, beak);
+  b.box(x, y + 0.82, z + 0.14, 0.05, 0.05, 0.06, bico, { tex: 0 });
 }
 
-// ---------------- 8 Personagens Esculpidos em 3D Low-Poly Estilo MustacheAI ----------------
-
-export interface ArticulatedRig {
-  body: THREE.BufferGeometry;
-  leftLeg: THREE.BufferGeometry;
-  rightLeg: THREE.BufferGeometry;
-  leftArm: THREE.BufferGeometry;
-  rightArm: THREE.BufferGeometry;
-  hipPivot: readonly [number, number, number];
-  shoulderPivot: readonly [number, number, number];
-}
-
-const C_BLACK: RGB = [0.07, 0.07, 0.08];
-const C_CHARCOAL: RGB = [0.18, 0.20, 0.23];
-const C_BOOT: RGB = [0.24, 0.18, 0.14];
-const C_SKIN: RGB = [0.93, 0.72, 0.57];
-const C_NOSE: RGB = [0.95, 0.56, 0.46];
-const C_CREAM: RGB = [0.95, 0.91, 0.82];
-const C_WHITE: RGB = [0.96, 0.96, 0.95];
-const C_GOLD: RGB = [0.96, 0.76, 0.26];
-const C_METAL: RGB = [0.76, 0.80, 0.85];
-const C_IRON: RGB = [0.30, 0.34, 0.38];
-const C_WOOD: RGB = [0.54, 0.35, 0.19];
-const C_TEAM: RGB = [1, 1, 1]; // Tinted via aTeam = 1.0 (primary), 0.55 (dark), 1.3 (light)
-
-/** Constrói pernas padrão robustas estilo MustacheAI (pivô no quadril y = hipY). */
-function buildStandardLegs(
-  hipX: number,
-  hipY: number,
-  bootColor: RGB,
-  pantsTeam: number,
-  pantsColor: RGB = C_TEAM,
-): { leftLeg: THREE.BufferGeometry; rightLeg: THREE.BufferGeometry } {
-  const mkLeg = (sign: -1 | 1): THREE.BufferGeometry => {
-    const b = new LowPolyBuilder();
-    const x = sign * hipX;
-    // Bota robusta estilo Supervisor / Anão Jade
-    b.box(x, 0.0, 0.05, 0.25, 0.18, 0.36, bootColor);
-    b.prism(x, 0.16, 0, 0.13, 0.13, 0.14, 0.14, hipY - 0.14, pantsColor, { sides: 6, team: pantsTeam });
-    b.translate(-x, -hipY, 0);
-    return b.toGeometry();
+export function buildLowPolyRabbit(b: LowPolyBuilder, x: number, y: number, z: number, ang: number): void {
+  const c = Math.cos(ang), s = Math.sin(ang);
+  const pt = (lx: number, ly: number, lz: number): [number, number, number] => {
+    const [rx, rz] = rot2(lx, lz, c, s);
+    return [x + rx, y + ly, z + rz];
   };
-  return { leftLeg: mkLeg(-1), rightLeg: mkLeg(1) };
-}
-
-export function buildArchetypeRig(arch: CharacterArchetype): ArticulatedRig {
-  const body = new LowPolyBuilder();
-  const lArm = new LowPolyBuilder();
-  const rArm = new LowPolyBuilder();
-  let hipX = 0.16;
-  const hipY = 0.40;
-  let shX = 0.37;
-  let shY = 0.98;
-  let bootCol: RGB = C_BOOT;
-  let pantsTeam = 0.55;
-  let pantsCol: RGB = C_TEAM;
-
-  if (arch === 'miner') {
-    // Inspirado no Anão Jade do Bosque da Vigília: macacão colorido, camisa creme, barbona branca, gorro pontudo e picareta!
-    body.prism(0, 0.36, 0, 0.39, 0.33, 0.41, 0.35, 0.34, C_TEAM, { sides: 8, team: 1 });
-    body.prism(0, 0.68, 0, 0.39, 0.33, 0.33, 0.28, 0.34, C_CREAM, { sides: 8 });
-    body.box(0, 0.64, 0.24, 0.38, 0.32, 0.10, C_TEAM, { team: 1 });
-    body.prism(0, 0.62, 0, 0.43, 0.37, 0.43, 0.37, 0.09, C_BOOT, { sides: 8 });
-    body.box(0, 0.61, 0.37, 0.15, 0.12, 0.05, C_GOLD);
-    // Cabeça expressiva + barba em cunha + narigão + olhos nítidos
-    body.prism(0, 1.00, 0.02, 0.25, 0.23, 0.25, 0.23, 0.30, C_SKIN, { sides: 8 });
-    body.prism(0, 0.56, 0.20, 0.05, 0.04, 0.31, 0.16, 0.58, C_WHITE, { sides: 7 });
-    body.box(0, 1.09, 0.27, 0.36, 0.09, 0.10, C_WHITE);
-    body.box(0, 1.13, 0.31, 0.11, 0.10, 0.08, C_NOSE);
-    for (const s of [-1, 1]) body.box(s * 0.10, 1.21, 0.25, 0.055, 0.055, 0.04, C_BLACK, { unlit: 1 });
-    // Gorro pontudo dobrado com pompom creme
-    body.prism(0, 1.26, 0, 0.29, 0.27, 0.29, 0.27, 0.11, C_CREAM, { sides: 8 });
-    body.prism(0, 1.36, 0, 0.27, 0.25, 0.03, 0.03, 0.78, C_TEAM, { sides: 8, tiltZ: 0.46, team: 1 });
-    body.box(-0.36, 1.96, 0, 0.17, 0.17, 0.17, C_CREAM);
-
-    // Braço esquerdo com luva
-    lArm.taper([-shX, shY, 0], [-0.46, 0.70, 0.08], 0.11, 0.10, C_CREAM, { sides: 6 });
-    lArm.box(-0.47, 0.56, 0.09, 0.18, 0.17, 0.18, C_BOOT);
-    // Braço direito segurando grande picareta de metal em diagonal
-    rArm.taper([shX, shY, 0], [0.42, 0.76, 0.24], 0.11, 0.10, C_CREAM, { sides: 6 });
-    rArm.box(0.42, 0.64, 0.28, 0.18, 0.17, 0.18, C_BOOT);
-    rArm.taper([-0.04, 0.38, 0.40], [0.64, 1.72, 0.14], 0.055, 0.05, C_WOOD, { sides: 6 });
-    rArm.prism(0.64, 1.56, 0.14, 0.09, 0.09, 0.09, 0.09, 0.16, C_METAL, { sides: 6 });
-    rArm.chain([[0.64, 1.68, 0.14], [0.92, 1.62, 0.14], [1.14, 1.44, 0.14]], [0.085, 0.06, 0.02], C_METAL, { sides: 5 });
-    rArm.chain([[0.64, 1.68, 0.14], [0.36, 1.74, 0.14], [0.12, 1.62, 0.14]], [0.085, 0.06, 0.02], C_METAL, { sides: 5 });
-  } else if (arch === 'brute') {
-    // Inspirado na Lata Boxeadora + Guerreiro Cobre: tronco largo blindado, elmo com chifres, cara brava com dentes e machadão!
-    shX = 0.44;
-    shY = 1.02;
-    bootCol = C_IRON;
-    body.prism(0, 0.36, 0, 0.45, 0.38, 0.49, 0.42, 0.66, C_TEAM, { sides: 8, team: 1 });
-    // Cinto metálico e ombreiras escuras
-    body.prism(0, 0.52, 0, 0.49, 0.42, 0.49, 0.42, 0.12, C_IRON, { sides: 8 });
-    body.box(0, 0.51, 0.41, 0.18, 0.14, 0.06, C_GOLD);
-    for (const s of [-1, 1]) {
-      body.prism(s * 0.42, 0.92, 0, 0.18, 0.18, 0.14, 0.14, 0.22, C_IRON, { sides: 6 });
-    }
-    // Cabeça larga + cara maligna/determinada (sobrancelhas em V + boca com dentes)
-    body.prism(0, 1.02, 0.02, 0.32, 0.30, 0.31, 0.29, 0.38, C_SKIN, { sides: 8 });
-    body.box(0, 1.06, 0.28, 0.34, 0.12, 0.08, C_BLACK, { unlit: 1 });
-    for (let i = 0; i < 3; i++) {
-      body.box(-0.10 + i * 0.10, 1.11, 0.32, 0.065, 0.055, 0.03, C_WHITE, { unlit: 1 });
-    }
-    for (const s of [-1, 1]) {
-      body.box(s * 0.11, 1.24, 0.29, 0.07, 0.07, 0.04, C_BLACK, { unlit: 1 });
-      body.taper([s * 0.03, 1.29, 0.32], [s * 0.22, 1.36, 0.28], 0.038, 0.03, C_BLACK, { sides: 4, unlit: 1 });
-    }
-    // Elmo de ferro com crista da facção e chifres curvos
-    body.prism(0, 1.32, 0, 0.35, 0.33, 0.26, 0.24, 0.32, C_IRON, { sides: 8 });
-    body.box(0, 1.48, 0.0, 0.12, 0.34, 0.46, C_TEAM, { team: 1 });
-    for (const s of [-1, 1]) {
-      body.chain(
-        [[s * 0.28, 1.44, 0.02], [s * 0.56, 1.62, 0.04], [s * 0.60, 1.92, 0.12]],
-        [0.075, 0.055, 0.018],
-        C_CREAM,
-        { sides: 5 },
-      );
-    }
-
-    // Braço esquerdo com escudinho/manopla
-    lArm.taper([-shX, shY, 0], [-0.52, 0.72, 0.12], 0.13, 0.12, C_TEAM, { sides: 6, team: 0.55 });
-    lArm.box(-0.54, 0.58, 0.14, 0.22, 0.22, 0.22, C_IRON);
-    // Braço direito segurando grande machado de batalha
-    rArm.taper([shX, shY, 0], [0.50, 0.76, 0.22], 0.13, 0.12, C_TEAM, { sides: 6, team: 0.55 });
-    rArm.box(0.50, 0.62, 0.26, 0.22, 0.22, 0.22, C_IRON);
-    rArm.taper([0.52, 0.18, 0.28], [0.52, 1.95, 0.28], 0.058, 0.055, C_WOOD, { sides: 6 });
-    rArm.blade([0.52, 1.54, 0.28], [1.06, 1.72, 0.28], [0, 1, 0], 0.30, 0.06, C_METAL);
-    rArm.blade([0.52, 1.54, 0.28], [0.16, 1.72, 0.28], [0, 1, 0], 0.20, 0.05, C_METAL);
-  } else if (arch === 'supervisor') {
-    // Inspirado DIRETAMENTE no Supervisor da Fábrica de Enlatados: traje espacial/técnico com enorme visor escuro, crachá e bastão!
-    shX = 0.40;
-    shY = 0.96;
-    bootCol = C_CHARCOAL;
-    body.prism(0, 0.36, 0, 0.42, 0.35, 0.40, 0.34, 0.64, C_TEAM, { sides: 8, team: 1 });
-    // Cinto escuro + fivela + crachá branco nítido no peito!
-    body.prism(0, 0.46, 0, 0.44, 0.37, 0.44, 0.37, 0.10, C_CHARCOAL, { sides: 8 });
-    body.box(0, 0.45, 0.37, 0.16, 0.12, 0.05, C_METAL);
-    body.box(0.16, 0.68, 0.36, 0.22, 0.24, 0.04, C_WHITE, { unlit: 1 });
-    body.box(0.11, 0.74, 0.385, 0.07, 0.08, 0.02, C_CHARCOAL, { unlit: 1 });
-    body.box(-0.14, 0.72, 0.35, 0.20, 0.12, 0.05, C_TEAM, { team: 0.55 });
-    // Mochila de instrumentos atrás
-    body.box(0, 0.52, -0.34, 0.44, 0.46, 0.22, C_TEAM, { team: 0.55 });
-    body.box(0, 0.66, -0.46, 0.24, 0.16, 0.05, C_GOLD);
-    // Capacete grande estilo Supervisor com visor escuro facetado + reflexo claro!
-    body.prism(0, 1.00, 0, 0.36, 0.34, 0.34, 0.32, 0.52, C_TEAM, { sides: 8, team: 1 });
-    body.prism(0, 1.50, 0, 0.34, 0.32, 0.22, 0.20, 0.16, C_TEAM, { sides: 8, team: 1.3 });
-    // Moldura preta e vidro azul-ardósia do visor
-    body.box(0, 1.08, 0.24, 0.56, 0.38, 0.22, C_CHARCOAL);
-    body.box(0, 1.12, 0.33, 0.46, 0.28, 0.10, [0.16, 0.28, 0.36]);
-    // Brilho angular no vidro (marca do Supervisor!)
-    body.box(-0.08, 1.28, 0.39, 0.18, 0.06, 0.02, [0.58, 0.74, 0.84], { unlit: 1 });
-    for (const s of [-1, 1]) body.box(s * 0.34, 1.14, 0.08, 0.12, 0.20, 0.18, C_CHARCOAL);
-
-    lArm.taper([-shX, shY, 0], [-0.46, 0.68, 0.06], 0.11, 0.10, C_TEAM, { sides: 6, team: 1 });
-    lArm.box(-0.46, 0.54, 0.07, 0.17, 0.16, 0.17, C_CHARCOAL);
-    rArm.taper([shX, shY, 0], [0.46, 0.72, 0.18], 0.11, 0.10, C_TEAM, { sides: 6, team: 1 });
-    rArm.box(0.46, 0.58, 0.20, 0.17, 0.16, 0.17, C_CHARCOAL);
-    // Bastão medidor com bússola/farol dourado
-    rArm.taper([0.48, 0.08, 0.22], [0.48, 1.98, 0.22], 0.052, 0.048, C_CHARCOAL, { sides: 6 });
-    rArm.prism(0.48, 1.90, 0.22, 0.16, 0.16, 0.14, 0.14, 0.24, C_GOLD, { sides: 6 });
-    rArm.box(0.48, 1.96, 0.32, 0.12, 0.12, 0.06, [0.58, 0.94, 1.0], { unlit: 1 });
-  } else if (arch === 'warden') {
-    // Guardião / Olho por Olho: túnica com capa de ombro, elmo encapuzado, olhos brilhantes, escudo e alabarda!
-    shX = 0.36;
-    shY = 1.02;
-    bootCol = C_CHARCOAL;
-    body.prism(0, 0.26, 0, 0.44, 0.38, 0.28, 0.24, 0.46, C_TEAM, { sides: 8, team: 0.55 });
-    body.prism(0, 0.70, 0, 0.28, 0.24, 0.35, 0.29, 0.36, C_TEAM, { sides: 8, team: 1 });
-    body.prism(0, 0.68, 0, 0.32, 0.28, 0.32, 0.28, 0.09, C_GOLD, { sides: 8 });
-    body.box(0, 0.44, -0.26, 0.54, 0.64, 0.12, C_TEAM, { team: 0.55 });
-    // Cabeça encapuzada + olhos agudos luminosos
-    body.prism(0, 1.06, 0, 0.27, 0.27, 0.22, 0.22, 0.46, C_TEAM, { sides: 8, team: 1 });
-    body.prism(0, 1.48, -0.02, 0.22, 0.22, 0.04, 0.04, 0.34, C_TEAM, { sides: 7, tiltZ: -0.25, team: 1 });
-    body.box(0, 1.14, 0.21, 0.34, 0.24, 0.12, C_BLACK);
-    for (const s of [-1, 1]) body.box(s * 0.09, 1.24, 0.28, 0.08, 0.045, 0.03, [0.98, 0.88, 0.34], { unlit: 1 });
-
-    // Braço esquerdo com escudo heráldico facetado
-    lArm.taper([-shX, shY, 0], [-0.46, 0.74, 0.16], 0.10, 0.09, C_TEAM, { sides: 6, team: 1 });
-    lArm.box(-0.50, 0.50, 0.22, 0.10, 0.62, 0.44, C_IRON);
-    lArm.box(-0.55, 0.56, 0.22, 0.04, 0.48, 0.32, C_TEAM, { team: 1 });
-    lArm.box(-0.57, 0.74, 0.22, 0.03, 0.14, 0.14, C_GOLD);
-    // Braço direito com alabarda alta
-    rArm.taper([shX, shY, 0], [0.46, 0.76, 0.20], 0.10, 0.09, C_TEAM, { sides: 6, team: 1 });
-    rArm.box(0.46, 0.64, 0.22, 0.15, 0.15, 0.15, C_CHARCOAL);
-    rArm.taper([0.48, 0.06, 0.24], [0.48, 2.24, 0.24], 0.048, 0.044, C_WOOD, { sides: 6 });
-    rArm.blade([0.48, 2.02, 0.24], [0.48, 2.52, 0.24], [1, 0, 0], 0.12, 0.04, C_METAL);
-    rArm.blade([0.48, 1.88, 0.24], [0.92, 1.96, 0.24], [0, 1, 0], 0.22, 0.04, C_METAL);
-  } else if (arch === 'monarch') {
-    // Soberano / Clã / Feudal: manto real, gola alta, coroa dourada com joias e cetro alto!
-    shX = 0.36;
-    shY = 1.04;
-    bootCol = C_CHARCOAL;
-    body.prism(0, 0.18, 0, 0.50, 0.44, 0.28, 0.24, 0.60, C_TEAM, { sides: 8, team: 1 });
-    body.prism(0, 0.16, 0, 0.52, 0.46, 0.50, 0.44, 0.10, C_GOLD, { sides: 8 });
-    body.prism(0, 0.76, 0, 0.30, 0.26, 0.36, 0.30, 0.34, C_TEAM, { sides: 8, team: 1 });
-    body.box(0, 0.32, -0.26, 0.62, 0.84, 0.14, C_CHARCOAL);
-    body.box(0, 0.96, -0.22, 0.68, 0.30, 0.12, C_CREAM);
-    body.box(0.06, 0.44, 0.31, 0.14, 0.52, 0.06, C_GOLD);
-    // Cabeça + rosto austero + grande coroa dourada com pontas e rubi
-    body.prism(0, 1.10, 0.02, 0.24, 0.22, 0.24, 0.22, 0.32, C_SKIN, { sides: 8 });
-    for (const s of [-1, 1]) body.box(s * 0.08, 1.24, 0.24, 0.055, 0.045, 0.03, C_BLACK, { unlit: 1 });
-    body.prism(0, 1.38, 0.02, 0.26, 0.24, 0.30, 0.28, 0.18, C_GOLD, { sides: 8 });
-    for (let i = 0; i < 5; i++) {
-      const a = (i / 5) * Math.PI * 2;
-      body.prism(Math.cos(a) * 0.22, 1.54, 0.02 + Math.sin(a) * 0.20, 0.07, 0.07, 0.015, 0.015, 0.24, C_GOLD, { sides: 4 });
-    }
-    body.box(0, 1.44, 0.29, 0.09, 0.09, 0.05, C_BERRY_RUBY, { unlit: 1 });
-
-    lArm.taper([-shX, shY, 0], [-0.46, 0.74, 0.08], 0.10, 0.09, C_TEAM, { sides: 6, team: 1 });
-    lArm.box(-0.46, 0.62, 0.09, 0.14, 0.14, 0.14, C_SKIN);
-    rArm.taper([shX, shY, 0], [0.46, 0.78, 0.18], 0.10, 0.09, C_TEAM, { sides: 6, team: 1 });
-    rArm.box(0.46, 0.66, 0.20, 0.14, 0.14, 0.14, C_SKIN);
-    rArm.taper([0.48, 0.08, 0.22], [0.48, 2.08, 0.22], 0.055, 0.05, C_GOLD, { sides: 6 });
-    rArm.prism(0.48, 2.02, 0.22, 0.17, 0.17, 0.17, 0.17, 0.22, C_GOLD, { sides: 6 });
-    rArm.box(0.48, 2.12, 0.36, 0.10, 0.10, 0.06, C_BERRY_RUBY, { unlit: 1 });
-  } else if (arch === 'bot') {
-    // Autômato IA: chassi industrial colorido + cabeça monitor CRT + olhos ciano brilhantes + antenas + farol!
-    shX = 0.42;
-    shY = 0.96;
-    bootCol = C_IRON;
-    pantsCol = C_IRON;
-    pantsTeam = 0;
-    body.box(0, 0.38, 0, 0.66, 0.64, 0.48, C_TEAM, { team: 1 });
-    body.box(0, 0.56, 0.25, 0.36, 0.26, 0.05, C_CHARCOAL);
-    body.box(0, 0.62, 0.28, 0.24, 0.12, 0.03, [0.36, 0.94, 1.0], { unlit: 1 });
-    // Cabeça monitor CRT robusta
-    body.box(0, 1.06, 0, 0.64, 0.52, 0.48, C_IRON);
-    body.box(0, 1.13, 0.24, 0.50, 0.36, 0.06, [0.06, 0.10, 0.14]);
-    for (const s of [-1, 1]) {
-      body.box(s * 0.13, 1.26, 0.28, 0.11, 0.12, 0.03, [0.36, 0.96, 1.0], { unlit: 1 });
-      body.taper([s * 0.20, 1.58, 0], [s * 0.26, 1.94, 0], 0.03, 0.022, C_METAL, { sides: 5 });
-      body.box(s * 0.26, 1.92, 0, 0.10, 0.10, 0.10, [0.36, 0.96, 1.0], { unlit: 1 });
-    }
-
-    lArm.taper([-shX, shY, 0], [-0.48, 0.66, 0.06], 0.10, 0.09, C_IRON, { sides: 6 });
-    lArm.box(-0.48, 0.52, 0.06, 0.18, 0.18, 0.18, C_TEAM, { team: 1 });
-    rArm.taper([shX, shY, 0], [0.48, 0.70, 0.18], 0.10, 0.09, C_IRON, { sides: 6 });
-    rArm.box(0.48, 0.56, 0.20, 0.18, 0.18, 0.18, C_TEAM, { team: 1 });
-    rArm.taper([0.50, 0.12, 0.22], [0.50, 1.94, 0.22], 0.045, 0.045, C_METAL, { sides: 6 });
-    rArm.prism(0.50, 1.90, 0.22, 0.16, 0.16, 0.02, 0.02, 0.28, [0.36, 0.96, 1.0], { sides: 6, unlit: 1 });
-  } else if (arch === 'rebel') {
-    // Anarquista / Comuna / Rebelde: bandana vibrante com faixas esvoaçantes, bolsa cruzada e tocha/estandarte!
-    shX = 0.36;
-    shY = 0.98;
-    bootCol = C_BOOT;
-    body.prism(0, 0.38, 0, 0.37, 0.31, 0.38, 0.32, 0.62, C_TEAM, { sides: 8, team: 1 });
-    // Faixa transversal da bolsa
-    body.taper([-0.30, 0.96, 0.24], [0.28, 0.44, 0.26], 0.055, 0.055, C_BOOT, { sides: 4 });
-    body.box(0.30, 0.36, 0.02, 0.18, 0.24, 0.28, C_BOOT);
-    // Cabeça + bandana na testa com duas fitas atrás
-    body.prism(0, 1.00, 0.02, 0.25, 0.23, 0.25, 0.23, 0.36, C_SKIN, { sides: 8 });
-    body.prism(0, 1.24, 0.02, 0.28, 0.26, 0.28, 0.26, 0.14, C_TEAM, { sides: 8, team: 1 });
-    body.prism(0, 1.36, 0.0, 0.26, 0.24, 0.18, 0.16, 0.14, C_CHARCOAL, { sides: 7 });
-    // Fitas da bandana esvoaçando para a direita (igual Lata Boxeadora!)
-    body.chain([[0.24, 1.30, -0.06], [0.56, 1.34, -0.14], [0.80, 1.14, -0.22]], [0.065, 0.055, 0.02], C_TEAM, { sides: 4, team: 1 });
-    body.chain([[0.24, 1.26, -0.10], [0.52, 1.18, -0.22], [0.68, 0.96, -0.28]], [0.055, 0.045, 0.018], C_TEAM, { sides: 4, team: 1.3 });
-    for (const s of [-1, 1]) {
-      body.box(s * 0.09, 1.16, 0.25, 0.055, 0.055, 0.04, C_BLACK, { unlit: 1 });
-    }
-
-    lArm.taper([-shX, shY, 0], [-0.46, 0.72, 0.08], 0.10, 0.09, C_TEAM, { sides: 6, team: 1 });
-    lArm.box(-0.46, 0.60, 0.09, 0.14, 0.14, 0.14, C_SKIN);
-    rArm.taper([shX, shY, 0], [0.46, 0.86, 0.20], 0.10, 0.09, C_TEAM, { sides: 6, team: 1 });
-    rArm.box(0.46, 0.74, 0.22, 0.14, 0.14, 0.14, C_SKIN);
-    // Tocha flamejante erguida
-    rArm.taper([0.48, 0.56, 0.24], [0.48, 1.66, 0.24], 0.055, 0.075, C_WOOD, { sides: 6 });
-    rArm.prism(0.48, 1.64, 0.24, 0.14, 0.14, 0.02, 0.02, 0.36, [1.0, 0.62, 0.18], { sides: 6, unlit: 1 });
-    rArm.prism(0.48, 1.66, 0.24, 0.08, 0.08, 0.01, 0.01, 0.24, [1.0, 0.92, 0.42], { sides: 5, unlit: 1 });
-  } else {
-    // 'tycoon': Capitalista / Mercador — cartola alta com faixa dourada, bigodão Mustache, colete colorido e maleta dourada!
-    shX = 0.38;
-    shY = 0.98;
-    bootCol = C_CHARCOAL;
-    pantsCol = C_CHARCOAL;
-    pantsTeam = 0;
-    body.prism(0, 0.36, 0, 0.40, 0.34, 0.38, 0.32, 0.66, C_CHARCOAL, { sides: 8 });
-    // Colete colorido e gravata
-    body.box(0, 0.48, 0.27, 0.34, 0.50, 0.14, C_TEAM, { team: 1 });
-    body.box(0, 0.66, 0.35, 0.09, 0.30, 0.03, C_GOLD);
-    // Cabeça + bigodão icônico + monóculo dourado
-    body.prism(0, 1.02, 0.02, 0.25, 0.23, 0.25, 0.23, 0.32, C_SKIN, { sides: 8 });
-    body.box(0, 1.09, 0.27, 0.44, 0.09, 0.09, C_BOOT);
-    body.box(0, 1.14, 0.29, 0.10, 0.09, 0.08, C_NOSE);
-    for (const s of [-1, 1]) body.box(s * 0.09, 1.22, 0.25, 0.055, 0.055, 0.04, C_BLACK, { unlit: 1 });
-    body.box(0.09, 1.22, 0.27, 0.11, 0.11, 0.02, C_GOLD, { unlit: 1 });
-    // Cartola alta facetada com aba larga e faixa da facção/ouro
-    body.prism(0, 1.32, 0.0, 0.42, 0.38, 0.42, 0.38, 0.06, C_CHARCOAL, { sides: 8 });
-    body.prism(0, 1.38, 0.0, 0.27, 0.25, 0.29, 0.27, 0.10, C_TEAM, { sides: 8, team: 1 });
-    body.prism(0, 1.48, 0.0, 0.28, 0.26, 0.32, 0.30, 0.44, C_CHARCOAL, { sides: 8 });
-
-    // Braço esquerdo com maleta executiva dourada
-    lArm.taper([-shX, shY, 0], [-0.46, 0.66, 0.06], 0.10, 0.09, C_CHARCOAL, { sides: 6 });
-    lArm.box(-0.52, 0.22, 0.06, 0.14, 0.36, 0.48, C_WOOD);
-    lArm.box(-0.52, 0.38, 0.06, 0.16, 0.06, 0.50, C_GOLD);
-    // Braço direito com bengala de castão dourado
-    rArm.taper([shX, shY, 0], [0.46, 0.72, 0.16], 0.10, 0.09, C_CHARCOAL, { sides: 6 });
-    rArm.box(0.46, 0.60, 0.18, 0.14, 0.14, 0.14, C_SKIN);
-    rArm.taper([0.48, 0.04, 0.20], [0.48, 1.18, 0.20], 0.042, 0.042, C_CHARCOAL, { sides: 6 });
-    rArm.prism(0.48, 1.14, 0.20, 0.10, 0.10, 0.10, 0.10, 0.14, C_GOLD, { sides: 6 });
+  const pelo: RGB = [0.82, 0.79, 0.73];
+  const cauda: RGB = [0.96, 0.96, 0.94];
+  b.taper(pt(0, 0.14, -0.12), pt(0, 0.17, 0.12), 0.12, 0.12, pelo, { tex: 7, sides: 6 });
+  b.taper(pt(0, 0.24, 0.10), pt(0, 0.25, 0.22), 0.085, 0.085, pelo, { tex: 7, sides: 6 });
+  for (const lado of [-1, 1]) {
+    b.taper(pt(lado * 0.045, 0.30, 0.14), pt(lado * 0.065, 0.52, 0.10), 0.028, 0.016, pelo, { tex: 7, sides: 4 });
   }
-
-  lArm.translate(shX, -shY, 0);
-  rArm.translate(-shX, -shY, 0);
-  const { leftLeg, rightLeg } = buildStandardLegs(hipX, hipY, bootCol, pantsTeam, pantsCol);
-
-  return {
-    body: body.toGeometry(),
-    leftLeg,
-    rightLeg,
-    leftArm: lArm.toGeometry(),
-    rightArm: rArm.toGeometry(),
-    hipPivot: [hipX, hipY, 0],
-    shoulderPivot: [shX, shY, 0],
-  };
+  const [tx, tz] = rot2(0, -0.18, c, s);
+  b.box(x + tx, y + 0.12, z + tz, 0.09, 0.09, 0.09, cauda, { tex: 7 });
 }
 
-// ---------------- 6 Cidadelas Monumentais + Casas + Veículos 3D Low-Poly ----------------
+// ---------------- Arquitetura MustacheAI (`enlatados.mjs`-grade: metal, corrugado, placas, vidro âmbar) ----------------
 
-const C_STONE_DARK: RGB = [0.24, 0.30, 0.35];
-const C_STONE: RGB = [0.68, 0.72, 0.74];
-const C_STONE_WARM: RGB = [0.84, 0.80, 0.72];
-const C_SLATE: RGB = [0.29, 0.38, 0.45];
-const C_WIN_WARM: RGB = [0.99, 0.86, 0.48];
-const C_WIN_DARK: RGB = [0.16, 0.24, 0.30];
+const C_IRON: RGB = [0.24, 0.28, 0.31];
+const C_STEEL: RGB = [0.42, 0.48, 0.49];
+const C_ZINC: RGB = [0.58, 0.62, 0.60];
+const C_STONE: RGB = [0.64, 0.68, 0.69];
+const C_CREAM: RGB = [0.82, 0.78, 0.69];
+const C_BRICK: RGB = [0.54, 0.45, 0.39];
+const C_COPPER: RGB = [0.66, 0.39, 0.24];
+const C_GLASS_LIT: RGB = [0.95, 0.70, 0.36];
+const C_GLASS_COOL: RGB = [0.36, 0.47, 0.49];
+const C_PAPER: RGB = [0.82, 0.80, 0.70];
+const C_WOOD: RGB = [0.46, 0.35, 0.26];
+const C_GOLD: RGB = [0.92, 0.74, 0.30];
 
+/** 6 Cidadelas monumentais com detalhes arquitetônicos nível Fábrica de Enlatados (vigas, tubos, chapas, placas 5×7). */
 export function buildCapitalGeometry(
   look: 'market' | 'plan' | 'commons' | 'social' | 'feudal' | 'klepto',
   factionHex: string,
 ): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  const team = hexToRgb(factionHex);
-  const teamDark = mixRgb(team, C_STONE_DARK, 0.42);
-  const teamSoft = mixRgb(team, C_STONE_WARM, 0.30);
+  const team = hexToRgb(`#${vividTeamColor(factionHex).getHexString()}`);
+  const teamMuted = mixRgb(team, C_STEEL, 0.25);
+  const teamDark = mixRgb(team, C_IRON, 0.48);
 
-  // Plinto arquitetônico chanfrado de base em todas as capitais
-  b.prism(0, 0.0, 0, 1.05, 1.05, 0.96, 0.96, 0.24, C_STONE_DARK, { sides: 6 });
-  b.prism(0, 0.24, 0, 0.92, 0.92, 0.88, 0.88, 0.10, C_STONE, { sides: 6 });
+  // Embasamento arquitetônico duplo com textura de laje chanfrada (`tex 2`) + friso metálico (`tex 1`)
+  b.prism(0, 0.0, 0, 1.06, 1.06, 0.98, 0.98, 0.24, C_IRON, { tex: 2, sides: 6 });
+  b.prism(0, 0.24, 0, 0.92, 0.92, 0.88, 0.88, 0.10, C_STONE, { tex: 2, sides: 6 });
 
   if (look === 'market') {
-    // Bolsa da Torre do Relógio (Capitalistas): fachada neoclássica + torre alta com mostrador creme + pináculo dourado
-    b.box(0, 0.34, 0.08, 1.26, 0.68, 0.92, C_STONE_WARM);
-    b.prism(0, 1.02, 0.08, 0.84, 0.64, 0.54, 0.42, 0.34, team, { sides: 4, rotY: Math.PI / 4 });
-    // Janelas acesas na fachada
-    for (const wx of [-0.38, 0, 0.38]) {
-      b.box(wx, 0.52, 0.55, 0.16, 0.28, 0.04, C_WIN_WARM, { unlit: 1 });
+    // BOLSA · Torre do Relógio de Aço e Tijolo
+    b.box(0, 0.34, 0.06, 1.32, 0.68, 0.94, C_CREAM, { tex: 2, u: 2, v: 1 });
+    for (const px of [-0.62, -0.22, 0.22, 0.62]) b.box(px, 0.34, 0.54, 0.10, 0.68, 0.10, C_IRON, { tex: 1 });
+    b.box(0, 1.00, 0.06, 1.38, 0.10, 1.02, C_IRON, { tex: 1 });
+    b.prism(0, 1.10, 0.06, 0.88, 0.66, 0.56, 0.42, 0.32, teamMuted, { tex: 4, sides: 4, rotY: Math.PI / 4 });
+    // Janelas de caixilho com vidro âmbar quente
+    for (const wx of [-0.42, 0, 0.42]) {
+      b.box(wx, 0.48, 0.54, 0.22, 0.34, 0.04, C_IRON, { tex: 1 });
+      b.box(wx, 0.52, 0.56, 0.16, 0.26, 0.03, C_GLASS_LIT, { tex: 8.30 });
     }
-    // Torre do relógio central
-    b.box(0, 0.98, -0.14, 0.52, 1.12, 0.52, C_STONE_WARM);
-    b.box(0, 1.56, 0.13, 0.32, 0.32, 0.05, C_WHITE, { unlit: 1 });
-    b.box(0, 1.66, 0.165, 0.04, 0.12, 0.02, C_BLACK, { unlit: 1 });
-    b.box(0.06, 1.70, 0.165, 0.10, 0.04, 0.02, C_BLACK, { unlit: 1 });
-    b.prism(0, 2.10, -0.14, 0.38, 0.38, 0.04, 0.04, 0.64, teamDark, { sides: 4, rotY: Math.PI / 4 });
-    b.prism(0, 2.68, -0.14, 0.08, 0.08, 0.02, 0.02, 0.28, C_GOLD, { sides: 6 });
+    // Torre do relógio metálica + mostrador nítido + placa BOLSA
+    b.box(0, 1.08, -0.14, 0.54, 1.14, 0.54, C_STONE, { tex: 2 });
+    for (const sx of [-0.26, 0.26]) b.box(sx, 1.08, 0.14, 0.06, 1.14, 0.06, C_IRON, { tex: 1 });
+    b.box(0, 1.62, 0.14, 0.34, 0.34, 0.05, C_IRON, { tex: 1 });
+    b.box(0, 1.66, 0.17, 0.26, 0.26, 0.03, C_PAPER, { tex: -1 });
+    b.box(0, 1.76, 0.19, 0.035, 0.11, 0.02, C_IRON, { tex: -1 });
+    b.box(0.05, 1.79, 0.19, 0.09, 0.035, 0.02, C_IRON, { tex: -1 });
+    b.prism(0, 2.22, -0.14, 0.40, 0.40, 0.04, 0.04, 0.58, teamDark, { tex: 4, sides: 4, rotY: Math.PI / 4 });
+    b.prism(0, 2.76, -0.14, 0.07, 0.07, 0.02, 0.02, 0.28, C_GOLD, { tex: 1, sides: 6 });
+    b.sign('BOLSA', 0, 0.96, 0.55, 0.028, C_IRON, C_PAPER);
   } else if (look === 'plan') {
-    // Cidadela Industrial Construtivista (Comunistas): bloco monumental escalonado, duas chaminés, estrela/engrenagem dourada!
-    b.box(0, 0.34, 0.04, 1.34, 0.66, 0.96, C_STONE);
-    b.box(0, 1.00, 0.0, 0.94, 0.54, 0.72, teamDark);
-    b.box(0, 1.54, 0.0, 0.62, 0.34, 0.50, team);
-    // Faixa frontal + janelas industriais
-    b.box(0, 0.92, 0.53, 1.38, 0.12, 0.06, team);
+    // USINA · Fundição Industrial Construtivista com chaminés, dutos e chapa corrugada
+    b.box(0, 0.34, 0.04, 1.36, 0.72, 0.98, C_BRICK, { tex: 4, u: 2, v: 1 });
+    b.box(0, 1.06, 0.0, 0.96, 0.52, 0.74, teamMuted, { tex: 4, u: 2, v: 1 });
+    b.box(0, 1.58, 0.0, 0.64, 0.28, 0.50, C_IRON, { tex: 1 });
+    b.box(0, 0.98, 0.54, 1.40, 0.12, 0.08, C_PAPER, { tex: 5, u: 2 }); // Faixa de segurança
     for (const wx of [-0.42, -0.14, 0.14, 0.42]) {
-      b.box(wx, 0.50, 0.53, 0.16, 0.28, 0.04, C_WIN_WARM, { unlit: 1 });
+      b.box(wx, 0.50, 0.54, 0.18, 0.30, 0.04, C_IRON, { tex: 1 });
+      b.box(wx, 0.53, 0.56, 0.13, 0.24, 0.03, C_GLASS_LIT, { tex: 8.30 });
     }
-    // Emblema engrenagem/estrela dourada
-    b.prism(0, 1.18, 0.38, 0.22, 0.22, 0.22, 0.22, 0.08, C_GOLD, { sides: 6 });
-    // Chaminés gêmeas de fábrica
     for (const cx of [-0.46, 0.46]) {
-      b.prism(cx, 0.96, -0.26, 0.15, 0.15, 0.11, 0.11, 1.38, C_STONE_DARK, { sides: 8 });
-      b.prism(cx, 2.18, -0.26, 0.14, 0.14, 0.14, 0.14, 0.14, team, { sides: 8 });
+      b.prism(cx, 1.02, -0.26, 0.16, 0.16, 0.12, 0.12, 1.44, C_IRON, { tex: 1, sides: 8 });
+      b.prism(cx, 2.22, -0.26, 0.15, 0.15, 0.15, 0.15, 0.16, team, { tex: 4, sides: 8 });
     }
+    b.pipe([[-0.66, 0.88, 0.42], [0.66, 0.88, 0.42]], 0.06, C_COPPER);
+    b.sign('USINA', 0, 1.24, 0.39, 0.028, C_IRON, C_PAPER);
   } else if (look === 'commons') {
-    // Santuário Geodésico & Comuna (Anarquistas): cúpula facetada de madeira/vidro + torre de moinho lateral!
-    b.prism(0, 0.34, 0, 0.78, 0.78, 0.74, 0.74, 0.46, C_STONE_WARM, { sides: 8 });
-    b.prism(0, 0.80, 0, 0.76, 0.76, 0.54, 0.54, 0.38, team, { sides: 8 });
-    b.prism(0, 1.18, 0, 0.54, 0.54, 0.12, 0.12, 0.36, teamSoft, { sides: 8 });
-    // Pórtico acolhedor e claraboias acesas
-    b.box(0, 0.34, 0.62, 0.46, 0.42, 0.32, C_WOOD);
-    b.box(0, 0.44, 0.79, 0.22, 0.26, 0.03, C_WIN_WARM, { unlit: 1 });
-    // Torre de energia eólica ao lado
-    b.prism(-0.62, 0.34, -0.24, 0.22, 0.22, 0.13, 0.13, 1.32, C_STONE_WARM, { sides: 6 });
-    b.prism(-0.62, 1.66, -0.24, 0.18, 0.18, 0.03, 0.03, 0.28, teamDark, { sides: 6 });
-    // Pás do moinho
-    b.box(-0.62, 1.48, -0.05, 0.92, 0.12, 0.04, C_CREAM);
-    b.box(-0.62, 1.08, -0.05, 0.12, 0.92, 0.04, C_CREAM);
+    // COMUNA · Estufa Geodésica & Torre Eólica com tubulação e madeira
+    b.prism(0, 0.34, 0, 0.78, 0.78, 0.74, 0.74, 0.48, C_CREAM, { tex: 2, sides: 8 });
+    b.prism(0, 0.82, 0, 0.76, 0.76, 0.54, 0.54, 0.40, teamMuted, { tex: 4, sides: 8 });
+    b.prism(0, 1.22, 0, 0.54, 0.54, 0.12, 0.12, 0.36, C_GLASS_COOL, { tex: 1, sides: 8 });
+    b.box(0, 0.34, 0.62, 0.48, 0.44, 0.30, C_WOOD, { tex: 0 });
+    b.box(0, 0.42, 0.78, 0.22, 0.28, 0.03, C_GLASS_LIT, { tex: 8.30 });
+    // Torre de vento metálica ao lado
+    b.prism(-0.62, 0.34, -0.22, 0.22, 0.22, 0.13, 0.13, 1.38, C_STONE, { tex: 2, sides: 6 });
+    b.prism(-0.62, 1.72, -0.22, 0.18, 0.18, 0.03, 0.03, 0.26, teamDark, { tex: 4, sides: 6 });
+    b.box(-0.62, 1.54, -0.02, 0.94, 0.11, 0.04, C_PAPER, { tex: 7 });
+    b.box(-0.62, 1.12, -0.02, 0.11, 0.94, 0.04, C_PAPER, { tex: 7 });
+    b.sign('COMUNA', 0, 0.84, 0.68, 0.024, C_IRON, C_PAPER);
   } else if (look === 'social') {
-    // Parlamento Nórdico (Nórdicos): telhados íngremes azul-ardósia, colunata clara, átrio iluminado
-    b.box(0, 0.34, 0.02, 1.32, 0.62, 0.88, C_STONE_WARM);
-    b.prism(0, 0.96, 0.02, 0.92, 0.64, 0.12, 0.56, 0.56, team, { sides: 4, rotY: Math.PI / 4 });
-    b.box(0, 0.34, 0.48, 0.56, 0.72, 0.22, C_CREAM);
-    b.box(0, 0.50, 0.60, 0.36, 0.40, 0.04, C_WIN_WARM, { unlit: 1 });
-    b.prism(0, 1.06, 0.48, 0.44, 0.22, 0.04, 0.16, 0.42, teamDark, { sides: 4, rotY: Math.PI / 4 });
+    // SENADO · Pavilhão Nórdico de Pedra, Aço e Vidro
+    b.box(0, 0.34, 0.02, 1.34, 0.66, 0.90, C_STONE, { tex: 2, u: 2 });
+    b.prism(0, 1.00, 0.02, 0.94, 0.66, 0.14, 0.58, 0.54, teamMuted, { tex: 4, sides: 4, rotY: Math.PI / 4 });
+    for (const cx of [-0.46, -0.16, 0.16, 0.46]) b.prism(cx, 0.34, 0.50, 0.07, 0.07, 0.065, 0.065, 0.66, C_PAPER, { tex: 0, sides: 6 });
+    b.box(0, 0.48, 0.48, 0.72, 0.38, 0.04, C_GLASS_LIT, { tex: 8.30 });
+    b.sign('SENADO', 0, 0.98, 0.52, 0.025, C_IRON, C_PAPER);
   } else if (look === 'feudal') {
-    // Fortaleza de 4 Torres Ameadas (Feudais)
-    b.box(0, 0.34, 0, 1.12, 0.84, 1.02, C_STONE);
-    b.box(0, 0.34, 0.52, 0.34, 0.46, 0.08, C_CHARCOAL);
+    // FORTE · Bastião de Pedra com 4 Torres e Portão de Ferro
+    b.box(0, 0.34, 0, 1.14, 0.86, 1.04, C_STONE, { tex: 2, u: 2 });
+    b.box(0, 0.34, 0.53, 0.38, 0.50, 0.08, C_IRON, { tex: 1 });
     for (const sx of [-0.56, 0.56]) {
       for (const sz of [-0.50, 0.50]) {
-        b.prism(sx, 0.34, sz, 0.22, 0.22, 0.20, 0.20, 1.24, C_STONE, { sides: 6 });
-        b.prism(sx, 1.58, sz, 0.26, 0.26, 0.03, 0.03, 0.44, team, { sides: 6 });
+        b.prism(sx, 0.34, sz, 0.22, 0.22, 0.20, 0.20, 1.28, C_STONE, { tex: 3, sides: 6 });
+        b.prism(sx, 1.62, sz, 0.26, 0.26, 0.03, 0.03, 0.44, teamMuted, { tex: 4, sides: 6 });
       }
     }
-    b.box(0, 1.18, 0, 0.58, 0.62, 0.54, C_STONE_WARM);
-    b.prism(0, 1.80, 0, 0.46, 0.44, 0.04, 0.04, 0.52, teamDark, { sides: 4, rotY: Math.PI / 4 });
+    b.box(0, 1.20, 0, 0.58, 0.60, 0.54, C_CREAM, { tex: 2 });
+    b.sign('FORTE', 0, 1.18, 0.55, 0.026, C_IRON, C_PAPER);
   } else {
-    // Cofre-Pirâmide Dourada de Basalto (Cleptocratas)
-    b.box(0, 0.34, 0, 1.28, 0.72, 1.10, C_STONE_DARK);
-    b.box(0, 0.96, 0, 1.34, 0.10, 1.16, C_GOLD);
-    b.prism(0, 1.06, 0, 0.78, 0.72, 0.04, 0.04, 1.28, C_GOLD, { sides: 4, rotY: Math.PI / 4 });
-    b.box(0, 0.42, 0.56, 0.34, 0.42, 0.06, team);
-    for (const sx of [-0.58, 0.58]) {
-      b.prism(sx, 0.34, 0.50, 0.14, 0.14, 0.14, 0.14, 1.10, C_CHARCOAL, { sides: 6 });
-      b.box(sx, 1.44, 0.50, 0.18, 0.18, 0.18, team);
-    }
+    // COFRE · Pirâmide Blindada de Aço e Ouro
+    b.box(0, 0.34, 0, 1.30, 0.74, 1.12, C_IRON, { tex: 4, u: 2 });
+    b.box(0, 1.00, 0, 1.36, 0.10, 1.18, C_GOLD, { tex: 1 });
+    b.prism(0, 1.10, 0, 0.80, 0.74, 0.04, 0.04, 1.28, C_GOLD, { tex: 1, sides: 4, rotY: Math.PI / 4 });
+    b.box(0, 0.40, 0.57, 0.36, 0.46, 0.06, teamMuted, { tex: 1 });
+    b.sign('COFRE', 0, 0.96, 0.59, 0.026, C_IRON, C_PAPER);
   }
-
   return b.toGeometry();
 }
 
-/** Casas e edifícios de vila em 4 níveis (tier 1 a 4), 100% 3D low-poly limpo com janelas acesas. */
+/** 4 níveis de edifícios de vila com texturas reais do MustacheAI (pedra, chapa corrugada, vigas de ferro, vidro âmbar). */
 export function buildHouseTierGeometry(tier: 1 | 2 | 3 | 4): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
+  const teamTag: RGB = [1, 1, 1];
   if (tier === 1) {
-    // Chalé compacto com telhado inclinado da facção e janela acesa
-    b.box(0, 0.0, 0, 0.44, 0.32, 0.38, C_STONE_WARM);
-    b.prism(0, 0.32, 0, 0.36, 0.32, 0.03, 0.24, 0.26, C_TEAM, { sides: 4, rotY: Math.PI / 4, team: 1 });
-    b.box(0, 0.12, 0.20, 0.12, 0.12, 0.03, C_WIN_WARM, { unlit: 1 });
-    b.box(0.14, 0.36, -0.08, 0.08, 0.22, 0.08, C_STONE_DARK);
+    // Cabana alpina/oficina de pedra, vigas de ferro, telhado corrugado e janela âmbar
+    b.box(0, 0.0, 0, 0.48, 0.07, 0.44, C_IRON, { tex: 2 });
+    b.box(0, 0.07, 0, 0.42, 0.28, 0.38, C_CREAM, { tex: 2 });
+    b.prism(0, 0.35, 0, 0.36, 0.32, 0.04, 0.24, 0.24, teamTag, { tex: 4, sides: 4, rotY: Math.PI / 4, team: 1 });
+    b.box(0, 0.14, 0.20, 0.14, 0.13, 0.03, C_IRON, { tex: 1 });
+    b.box(0, 0.16, 0.215, 0.10, 0.09, 0.02, C_GLASS_LIT, { tex: 8.30 });
+    b.box(0.14, 0.36, -0.08, 0.08, 0.24, 0.08, C_IRON, { tex: 1 });
   } else if (tier === 2) {
-    // Sobrado de dois andares com cobertura marcante
-    b.box(0, 0.0, 0, 0.50, 0.54, 0.44, C_STONE_WARM);
-    b.prism(0, 0.54, 0, 0.42, 0.36, 0.04, 0.28, 0.30, C_TEAM, { sides: 4, rotY: Math.PI / 4, team: 1 });
-    for (const wy of [0.14, 0.36]) {
-      b.box(-0.11, wy, 0.23, 0.10, 0.11, 0.03, C_WIN_WARM, { unlit: 1 });
-      b.box(0.11, wy, 0.23, 0.10, 0.11, 0.03, C_WIN_WARM, { unlit: 1 });
+    // Oficina/Sobrado industrial com pilastras, telhado corrugado e 2 andares
+    b.box(0, 0.0, 0, 0.54, 0.08, 0.48, C_IRON, { tex: 2 });
+    b.box(0, 0.08, 0, 0.48, 0.48, 0.42, C_STONE, { tex: 3 });
+    for (const sx of [-0.23, 0.23]) b.box(sx, 0.08, 0.22, 0.05, 0.48, 0.05, C_IRON, { tex: 1 });
+    b.prism(0, 0.56, 0, 0.42, 0.36, 0.04, 0.28, 0.28, teamTag, { tex: 4, sides: 4, rotY: Math.PI / 4, team: 1 });
+    for (const wy of [0.18, 0.38]) {
+      b.box(-0.10, wy, 0.22, 0.10, 0.11, 0.03, C_GLASS_LIT, { tex: 8.30 });
+      b.box(0.10, wy, 0.22, 0.10, 0.11, 0.03, C_GLASS_LIT, { tex: 8.30 });
     }
   } else if (tier === 3) {
-    // Galpão / bloco industrial com chaminé e faixa da equipe
-    b.box(0, 0.0, 0, 0.56, 0.68, 0.48, C_STONE);
-    b.box(0, 0.58, 0, 0.60, 0.10, 0.52, C_TEAM, { team: 1 });
-    b.prism(0.18, 0.68, -0.14, 0.07, 0.07, 0.055, 0.055, 0.38, C_STONE_DARK, { sides: 6 });
-    for (const wy of [0.16, 0.38]) {
-      for (const wx of [-0.14, 0.14]) {
-        b.box(wx, wy, 0.25, 0.14, 0.12, 0.03, C_WIN_WARM, { unlit: 1 });
-      }
+    // Galpão de tijolo/chapa com faixa da equipe, chaminé metálica e caixilhos
+    b.box(0, 0.0, 0, 0.58, 0.08, 0.52, C_IRON, { tex: 2 });
+    b.box(0, 0.08, 0, 0.54, 0.62, 0.46, C_BRICK, { tex: 4 });
+    b.box(0, 0.60, 0, 0.58, 0.10, 0.50, teamTag, { tex: 1, team: 1 });
+    b.prism(0.18, 0.70, -0.14, 0.075, 0.075, 0.055, 0.055, 0.40, C_IRON, { tex: 1, sides: 6 });
+    for (const wy of [0.20, 0.42]) {
+      for (const wx of [-0.14, 0.14]) b.box(wx, wy, 0.24, 0.14, 0.11, 0.03, C_GLASS_LIT, { tex: 8.30 });
     }
   } else {
-    // Torre arquitetônica moderna com topo luminoso
-    b.box(0, 0.0, 0, 0.52, 1.08, 0.50, C_SLATE);
-    b.box(0, 1.02, 0, 0.56, 0.12, 0.54, C_TEAM, { team: 1 });
-    b.box(0, 1.14, 0, 0.28, 0.20, 0.28, C_STONE_DARK);
-    for (const wy of [0.20, 0.44, 0.68, 0.88]) {
-      b.box(-0.11, wy, 0.26, 0.11, 0.10, 0.03, C_WIN_WARM, { unlit: 1 });
-      b.box(0.11, wy, 0.26, 0.11, 0.10, 0.03, C_WIN_WARM, { unlit: 1 });
+    // Torre de aço e vidro com vigas, coroa da facção e antena
+    b.box(0, 0.0, 0, 0.56, 0.10, 0.54, C_IRON, { tex: 2 });
+    b.box(0, 0.10, 0, 0.50, 0.98, 0.48, C_STEEL, { tex: 4 });
+    b.box(0, 0.98, 0, 0.54, 0.12, 0.52, teamTag, { tex: 1, team: 1 });
+    b.box(0, 1.10, 0, 0.26, 0.18, 0.26, C_IRON, { tex: 1 });
+    for (const wy of [0.24, 0.46, 0.68, 0.86]) {
+      b.box(-0.11, wy, 0.25, 0.11, 0.10, 0.03, C_GLASS_LIT, { tex: 8.30 });
+      b.box(0.11, wy, 0.25, 0.11, 0.10, 0.03, C_GLASS_LIT, { tex: 8.30 });
     }
   }
   return b.toGeometry();
 }
 
-/** Fardo de trigo / provisões 3D low-poly limpo para o vale fértil. */
-export function buildWheatBaleGeometry(): THREE.BufferGeometry {
+/** Suprimentos do vale fértil: palete + caixotes ripados estilo Fábrica de Enlatados (zero cubos amarelos!). */
+export function buildSupplyCrateGeometry(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  const goldA: RGB = [0.92, 0.74, 0.32];
-  const goldB: RGB = [0.84, 0.65, 0.25];
-  const tie: RGB = [0.46, 0.30, 0.16];
-  b.box(-0.14, 0.0, 0.06, 0.24, 0.18, 0.32, goldA);
-  b.box(-0.14, 0.06, 0.06, 0.25, 0.04, 0.05, tie);
-  b.box(0.14, 0.0, -0.04, 0.24, 0.18, 0.32, goldB);
-  b.box(0.0, 0.18, 0.02, 0.24, 0.16, 0.28, goldA);
-  b.box(0.0, 0.24, 0.02, 0.25, 0.04, 0.05, tie);
+  const w3: RGB = [0.33, 0.27, 0.22];
+  const w1: RGB = [0.48, 0.39, 0.31];
+  for (const dx of [-0.18, 0, 0.18]) b.box(dx, 0, 0, 0.06, 0.05, 0.46, w3, { tex: 1 });
+  b.box(0, 0.05, 0, 0.54, 0.04, 0.48, w1, { tex: 0 });
+  b.crate(-0.08, 0.09, 0.02, 0.34, 0.32, 0.26, false);
+  b.crate(0.14, 0.09, -0.06, 0.24, 0.24, 0.20, false);
+  b.crate(-0.04, 0.35, 0.0, 0.24, 0.22, 0.18, false);
   return b.toGeometry();
 }
 
-/** Barco à vela 3D low-poly nítido. */
 export function buildBoatGeometry(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.prism(0, 0.0, 0, 0.16, 0.38, 0.22, 0.48, 0.18, C_WOOD, { sides: 6 });
-  b.taper([0, 0.16, 0.04], [0, 0.88, 0.04], 0.028, 0.02, C_WOOD, { sides: 5 });
-  b.tri([0, 0.84, 0.04], [0, 0.28, 0.36], [0, 0.28, 0.04], C_CREAM);
-  b.tri([0, 0.84, 0.04], [0, 0.28, 0.04], [0, 0.28, 0.36], C_CREAM);
-  b.tri([0, 0.84, 0.04], [0, 0.36, -0.26], [0, 0.36, 0.04], C_TEAM, { team: 1 });
-  b.tri([0, 0.84, 0.04], [0, 0.36, 0.04], [0, 0.36, -0.26], C_TEAM, { team: 1 });
+  b.prism(0, 0.0, 0, 0.18, 0.42, 0.24, 0.50, 0.20, C_WOOD, { tex: 1, sides: 6 });
+  b.taper([0, 0.18, 0.04], [0, 0.92, 0.04], 0.030, 0.022, C_IRON, { tex: 1, sides: 5 });
+  b.tri([0, 0.88, 0.04], [0, 0.28, 0.38], [0, 0.28, 0.04], C_PAPER, { tex: 7 });
+  b.tri([0, 0.88, 0.04], [0, 0.28, 0.04], [0, 0.28, 0.38], C_PAPER, { tex: 7 });
+  b.tri([0, 0.88, 0.04], [0, 0.36, -0.28], [0, 0.36, 0.04], [1, 1, 1], { tex: 7, team: 1 });
+  b.tri([0, 0.88, 0.04], [0, 0.36, 0.04], [0, 0.36, -0.28], [1, 1, 1], { tex: 7, team: 1 });
   return b.toGeometry();
 }
 
-/** Carroça de comércio 3D low-poly. */
 export function buildCartGeometry(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.box(0, 0.10, 0, 0.28, 0.14, 0.42, C_WOOD);
-  b.box(0, 0.24, -0.02, 0.22, 0.16, 0.28, C_GOLD);
-  for (const sx of [-0.16, 0.16]) {
-    for (const sz of [-0.12, 0.12]) {
-      b.box(sx, 0.0, sz, 0.05, 0.16, 0.16, C_CHARCOAL);
-    }
+  b.box(0, 0.10, 0, 0.30, 0.12, 0.44, C_WOOD, { tex: 1 });
+  b.crate(0, 0.22, -0.02, 0.24, 0.28, 0.20, false);
+  for (const sx of [-0.17, 0.17]) {
+    for (const sz of [-0.12, 0.12]) b.box(sx, 0.0, sz, 0.05, 0.16, 0.16, C_IRON, { tex: 1 });
   }
   return b.toGeometry();
 }
 
-/** Moinho 3D low-poly compacto (base + cúpula). */
 export function buildWindmillGeometry(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.prism(0, 0.0, 0, 0.24, 0.24, 0.14, 0.14, 0.72, C_STONE_WARM, { sides: 6 });
-  b.prism(0, 0.72, 0, 0.19, 0.19, 0.02, 0.02, 0.24, C_TEAM, { sides: 6, team: 1 });
-  b.box(0, 0.56, 0.18, 0.78, 0.09, 0.03, C_CREAM);
-  b.box(0, 0.22, 0.18, 0.09, 0.78, 0.03, C_CREAM);
-  b.box(0, 0.56, 0.19, 0.10, 0.10, 0.05, C_WOOD);
+  b.prism(0, 0.0, 0, 0.26, 0.26, 0.15, 0.15, 0.76, C_STONE, { tex: 2, sides: 6 });
+  b.prism(0, 0.76, 0, 0.20, 0.20, 0.02, 0.02, 0.26, [1, 1, 1], { tex: 4, sides: 6, team: 1 });
+  b.box(0, 0.60, 0.19, 0.82, 0.09, 0.03, C_PAPER, { tex: 7 });
+  b.box(0, 0.24, 0.19, 0.09, 0.82, 0.03, C_PAPER, { tex: 7 });
+  b.box(0, 0.60, 0.21, 0.10, 0.10, 0.05, C_IRON, { tex: 1 });
   return b.toGeometry();
 }
 
-/** Palácio Cívico 3D low-poly para o centro do cenário Política. */
+/** Palácio Cívico (SENADO) para Política — construído com atlas MustacheAI completo (pedra, aço, corrugado, âmbar, placa). */
 export function buildCivicPalaceGeometry(): THREE.BufferGeometry {
   const b = new LowPolyBuilder();
-  b.box(0, 0.0, 0, 3.6, 0.28, 3.2, C_STONE_DARK);
-  b.box(0, 0.28, 0, 3.2, 0.20, 2.8, C_STONE);
-  b.box(0, 0.48, -0.1, 2.5, 1.35, 1.9, C_STONE_WARM);
-  // Colunata frontal
-  for (const cx of [-0.95, -0.35, 0.35, 0.95]) {
-    b.prism(cx, 0.48, 0.98, 0.12, 0.12, 0.11, 0.11, 1.24, C_CREAM, { sides: 6 });
+  b.box(0, 0.0, 0, 3.5, 0.26, 3.0, C_IRON, { tex: 2, u: 2, v: 2 });
+  b.box(0, 0.26, 0, 3.1, 0.18, 2.6, C_STONE, { tex: 2, u: 2, v: 2 });
+  b.box(0, 0.44, -0.1, 2.4, 1.32, 1.85, C_CREAM, { tex: 3, u: 2 });
+  for (const cx of [-0.90, -0.32, 0.32, 0.90]) {
+    b.prism(cx, 0.44, 0.92, 0.12, 0.12, 0.11, 0.11, 1.24, C_PAPER, { tex: 0, sides: 6 });
   }
-  // Frontão triangular
-  b.box(0, 1.72, 0.45, 2.66, 0.18, 1.36, C_STONE);
-  b.prism(0, 1.90, 0.45, 1.65, 0.95, 0.15, 0.75, 0.58, C_SLATE, { sides: 4, rotY: Math.PI / 4 });
-  // Cúpula cívica facetada
-  b.prism(0, 1.82, -0.15, 0.96, 0.96, 0.88, 0.88, 0.46, C_STONE_WARM, { sides: 8 });
-  b.prism(0, 2.28, -0.15, 0.90, 0.90, 0.22, 0.22, 0.72, C_SLATE, { sides: 8 });
-  b.prism(0, 2.98, -0.15, 0.16, 0.16, 0.03, 0.03, 0.44, C_GOLD, { sides: 6 });
-  // Janelas iluminadas
-  for (const wx of [-0.75, 0, 0.75]) {
-    b.box(wx, 0.82, 0.86, 0.28, 0.46, 0.04, C_WIN_WARM, { unlit: 1 });
-    b.box(wx, 0.82, -1.06, 0.28, 0.46, 0.04, C_WIN_DARK);
+  b.box(0, 1.68, 0.42, 2.58, 0.18, 1.32, C_IRON, { tex: 1 });
+  b.prism(0, 1.86, 0.42, 1.58, 0.92, 0.14, 0.72, 0.56, C_STEEL, { tex: 4, sides: 4, rotY: Math.PI / 4 });
+  b.prism(0, 1.78, -0.15, 0.92, 0.92, 0.84, 0.84, 0.44, C_STONE, { tex: 2, sides: 8 });
+  b.prism(0, 2.22, -0.15, 0.86, 0.86, 0.20, 0.20, 0.68, C_STEEL, { tex: 4, sides: 8 });
+  b.prism(0, 2.90, -0.15, 0.15, 0.15, 0.03, 0.03, 0.42, C_GOLD, { tex: 1, sides: 6 });
+  for (const wx of [-0.70, 0, 0.70]) {
+    b.box(wx, 0.78, 0.83, 0.30, 0.48, 0.04, C_IRON, { tex: 1 });
+    b.box(wx, 0.82, 0.85, 0.22, 0.40, 0.03, C_GLASS_LIT, { tex: 8.30 });
   }
+  b.sign('SENADO', 0, 1.72, 1.04, 0.055, C_IRON, C_PAPER);
   return b.toGeometry();
 }
+
+export { C_ZINC };
+export { buildMustacheRig as buildArchetypeRig, type ArticulatedRig } from './mustacheCast';
