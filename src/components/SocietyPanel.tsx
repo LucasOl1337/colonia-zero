@@ -8,42 +8,52 @@ interface SocietyPanelProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
   contactYear: number;
+  selectedSocietyId?: string | null;
+  onSelectSociety?: (id: string) => void;
 }
 
 type LineKey = 'gdpPerCapita' | 'population' | 'wellbeing' | 'hungerRate' | 'gini' | 'tech' | 'military' | 'territory' | 'unrest';
 
-const LINES: Array<{ key: LineKey; label: string; fmt: (v: number) => string }> = [
-  { key: 'gdpPerCapita', label: 'Produção/pessoa', fmt: (v) => v.toFixed(1).replace('.', ',') },
-  { key: 'population', label: 'População', fmt: (v) => String(Math.round(v)) },
-  { key: 'wellbeing', label: 'Bem-estar', fmt: (v) => `${Math.round(v * 100)}%` },
-  { key: 'hungerRate', label: 'Fome', fmt: (v) => `${Math.round(v * 100)}%` },
-  { key: 'gini', label: 'Gini', fmt: (v) => v.toFixed(2).replace('.', ',') },
-  { key: 'tech', label: 'Tecnologia', fmt: (v) => `×${v.toFixed(1).replace('.', ',')}` },
-  { key: 'military', label: 'Poder militar', fmt: (v) => (v >= 1000 ? `${(v / 1000).toFixed(1).replace('.', ',')}k` : String(Math.round(v))) },
-  { key: 'territory', label: 'Território', fmt: (v) => String(Math.round(v)) },
-  { key: 'unrest', label: 'Descontentamento', fmt: (v) => `${Math.round(v * 100)}%` },
+const LINES: Array<{ key: LineKey; label: string }> = [
+  { key: 'population', label: 'População' },
+  { key: 'gdpPerCapita', label: 'Produção / pessoa' },
+  { key: 'wellbeing', label: 'Bem-estar' },
+  { key: 'hungerRate', label: 'Fome' },
+  { key: 'gini', label: 'Desigualdade (Gini)' },
+  { key: 'tech', label: 'Tecnologia' },
+  { key: 'military', label: 'Poder militar' },
+  { key: 'territory', label: 'Território' },
+  { key: 'unrest', label: 'Descontentamento' },
 ];
 
-/** Cor do grupo legível sobre o painel escuro (o preto anarquista sumiria). */
+/** Garante legibilidade da cor da sociedade sobre superfície grafite escura. */
 function onDark(hex: string): string {
   const n = parseInt(hex.slice(1), 16);
   const light = 0.3 * ((n >> 16) & 255) + 0.6 * ((n >> 8) & 255) + 0.1 * (n & 255);
-  return light < 60 ? '#a3a9bd' : hex;
+  return light < 72 ? '#7ea398' : hex;
 }
 
 function statusOf(m: SocietyMetrics, names: Map<string, string>): string {
-  if (m.gone || m.population === 0) return 'extinta / anexada';
+  if (m.gone || m.population === 0) return 'extinta';
   const bits: string[] = [];
   if (m.regimeFell != null) bits.push(`regime caiu no ano ${m.regimeFell}`);
   if (m.overlord) bits.push(`vassala de ${names.get(m.overlord) ?? m.overlord}`);
-  if (m.atWarWith.length) bits.push(`⚔️ ${m.atWarWith.map((w) => names.get(w) ?? w).join(', ')}`);
-  if (m.allies.length) bits.push(`🤝 ${m.allies.map((w) => names.get(w) ?? w).join(', ')}`);
+  if (m.atWarWith.length) bits.push(`guerra: ${m.atWarWith.map((w) => names.get(w) ?? w).join(', ')}`);
+  if (m.allies.length) bits.push(`aliados: ${m.allies.map((w) => names.get(w) ?? w).join(', ')}`);
   if (!bits.length) bits.push(POLICY_INFO[m.policy]?.label ?? m.policy);
   return bits.join(' · ');
 }
 
-/** Painel do cenário "Sociedades": evolução de um indicador por sociedade e o quadro do ano. */
-export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, collapsed, onToggleCollapse, contactYear }) => {
+/** Placar limpo e escaneável do cenário Sociedades; clicar numa sociedade foca a câmera nela. */
+export const SocietyPanel: React.FC<SocietyPanelProps> = ({
+  history,
+  species,
+  collapsed,
+  onToggleCollapse,
+  contactYear,
+  selectedSocietyId,
+  onSelectSociety,
+}) => {
   const [line, setLine] = useState<LineKey>('population');
   const [details, setDetails] = useState(false);
   const latest = history[history.length - 1];
@@ -51,8 +61,8 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
   const names = new Map(species.map((s) => [s.id, s.name]));
   const visible = species.filter((s) => socs[s.id]);
 
-  const width = 312;
-  const height = 96;
+  const width = 296;
+  const height = 92;
   const step = history.length > 240 ? Math.ceil(history.length / 240) : 1;
   const samples: GenerationSnapshot[] = [];
   for (let i = 0; i < history.length; i += step) samples.push(history[i]);
@@ -68,34 +78,43 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
   const lastGen = samples[samples.length - 1]?.generation ?? 0;
   const contactX = contactYear > 0 && lastGen > firstGen && contactYear <= lastGen ? ((contactYear - firstGen) / (lastGen - firstGen)) * width : null;
 
-  // Placar geral: população, terra, produção por pessoa e bem-estar, 25 pontos cada
   const scores = societyScores(socs);
   const ranked = [...visible].sort((a, b) => scores[b.id] - scores[a.id] || (socs[b.id]?.population ?? 0) - (socs[a.id]?.population ?? 0));
+
   const chip = (m: SocietyMetrics): { text: string; tone: string } => {
-    if (m.gone || m.population === 0) return { text: 'sumiu do mapa', tone: 'gone' };
+    if (m.gone || m.population === 0) return { text: 'extinta', tone: 'gone' };
     if (m.atWarWith.length) return { text: 'em guerra', tone: 'war' };
-    if (m.regimeFell != null) return { text: `regime caiu no ano ${m.regimeFell}`, tone: 'vassal' };
-    if (m.hungerRate > 0.12) return { text: `${Math.round(m.hungerRate * 100)}% com fome`, tone: 'hunger' };
-    if (m.overlord) return { text: `paga tributo a ${names.get(m.overlord) ?? m.overlord}`, tone: 'vassal' };
-    if (m.allies.length) return { text: 'tem aliados', tone: 'ally' };
+    if (m.regimeFell != null) return { text: `regime caiu`, tone: 'vassal' };
+    if (m.hungerRate > 0.12) return { text: `${Math.round(m.hungerRate * 100)}% fome`, tone: 'hunger' };
+    if (m.overlord) return { text: `vassala`, tone: 'vassal' };
+    if (m.allies.length) return { text: 'aliada', tone: 'ally' };
     return { text: 'em paz', tone: 'peace' };
   };
 
   return (
     <div className="hud-card chart-card society-panel">
       <div className="society-head">
-        <strong title="Quatro notas de 25 pontos: população, terra, produção por pessoa e bem-estar. O líder de cada uma leva 25; os outros, em proporção. Regime que cai fica com zero.">Placar geral</strong>
-        {contactYear > 0 && lastGen < contactYear && <span className="society-isolated">isoladas até o ano {contactYear}</span>}
+        <strong title="Pontuação combinada: população, terra, produção/pessoa e bem-estar.">Sociedades</strong>
+        {contactYear > 0 && lastGen < contactYear && <span className="society-isolated">contato ano {contactYear}</span>}
         <button type="button" className="icon-ghost-btn" onClick={onToggleCollapse} title={collapsed ? 'Expandir' : 'Minimizar'}>
           {collapsed ? '▾' : '▴'}
         </button>
       </div>
+
       <ul className="society-score">
         {ranked.map((sp) => {
           const m = socs[sp.id];
           const c = chip(m);
+          const color = onDark(sp.color);
+          const isSel = selectedSocietyId === sp.id;
           return (
-            <li key={sp.id} className={c.tone === 'gone' ? 'is-gone' : ''} style={{ ['--soc' as string]: onDark(sp.color) }}>
+            <li
+              key={sp.id}
+              className={`${c.tone === 'gone' ? 'is-gone' : ''} ${isSel ? 'is-selected' : ''}`}
+              style={{ ['--soc' as string]: color }}
+              onClick={() => onSelectSociety?.(sp.id)}
+              title="Clique para focar na capital desta sociedade"
+            >
               <span className="society-name">{sp.name}</span>
               <strong>{Math.round(scores[sp.id])}</strong>
               <span className="society-bar">
@@ -105,7 +124,7 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
                 <span className="society-sub">
                   <em className={`tone-${c.tone}`}>{c.text}</em>
                   <small>
-                    {m.population} pessoas · {m.territory} terras · vida {Math.round(m.wellbeing * 100)}%
+                    {m.population} hab · {m.territory} ter · ×{m.tech.toFixed(1).replace('.', ',')}
                   </small>
                 </span>
               )}
@@ -113,48 +132,55 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
           );
         })}
       </ul>
+
       {!collapsed && (
         <button type="button" className="society-more" onClick={() => setDetails((d) => !d)}>
-          {details ? 'Esconder dados' : 'Ver gráfico e dados'}
+          {details ? 'Ocultar gráficos' : 'Gráficos e indicadores'}
         </button>
       )}
+
       {!collapsed && details && (
-        <>
-          <div className="society-metric-row">
-            {LINES.map((l) => (
-              <button key={l.key} type="button" className={`mini-chip ${l.key === line ? 'cz-chip-on' : ''}`} onClick={() => setLine(l.key)}>
-                {l.label}
-              </button>
-            ))}
+        <div className="society-details">
+          <div className="society-metric-select">
+            <select aria-label="Indicador do gráfico" value={line} onChange={(e) => setLine(e.target.value as LineKey)}>
+              {LINES.map((l) => (
+                <option key={l.key} value={l.key}>
+                  {l.label}
+                </option>
+              ))}
+            </select>
           </div>
           <div className="chart-svg-wrap">
             <svg viewBox={`0 0 ${width} ${height}`} className="chart-svg" preserveAspectRatio="none">
-              <rect x="0" y="0" width={width} height={height} rx="8" fill="#f1f5f9" />
-              {contactX !== null && <line x1={contactX} y1={0} x2={contactX} y2={height} stroke="#0d9488" strokeDasharray="4 3" strokeWidth="1.4" />}
+              <rect x="0" y="0" width={width} height={height} rx="8" fill="rgba(7, 13, 20, 0.72)" />
+              {[0.33, 0.66].map((f) => (
+                <line key={f} x1={0} y1={height * f} x2={width} y2={height * f} stroke="rgba(241,236,226,0.08)" strokeDasharray="3 3" />
+              ))}
+              {contactX !== null && <line x1={contactX} y1={0} x2={contactX} y2={height} stroke="#e6a63d" strokeDasharray="4 3" strokeWidth="1.3" />}
               {samples.length >= 2 &&
                 visible.map((sp) => (
                   <path
                     key={sp.id}
                     d={`M ${samples.map((s, i) => `${x(i).toFixed(1)},${y(valueOf(s, sp.id)).toFixed(1)}`).join(' L ')}`}
                     fill="none"
-                    stroke={sp.color}
+                    stroke={onDark(sp.color)}
                     strokeWidth="2.2"
                     strokeLinejoin="round"
                   />
                 ))}
             </svg>
-            {samples.length < 2 && <div className="chart-placeholder">Dê Play para ver as sociedades se desenvolverem</div>}
+            {samples.length < 2 && <div className="chart-placeholder">Inicie a simulação para acompanhar a curva</div>}
           </div>
           <table className="society-table">
             <thead>
               <tr>
                 <th />
-                <th title="Pessoas">Pop</th>
-                <th title="Produção por pessoa">Prod</th>
-                <th title="Fome">Fome</th>
-                <th title="Desigualdade de renda">Gini</th>
-                <th title="Tecnologia">Tec</th>
-                <th title="Território (parcelas)">Terra</th>
+                <th>Pop</th>
+                <th>PIB</th>
+                <th>Fome</th>
+                <th>Gini</th>
+                <th>Tec</th>
+                <th>Ter</th>
               </tr>
             </thead>
             <tbody>
@@ -164,7 +190,7 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
                   <React.Fragment key={sp.id}>
                     <tr className={m.gone || m.population === 0 ? 'is-gone' : ''}>
                       <td>
-                        <span className="legend-dot" style={{ backgroundColor: sp.color }} />
+                        <span className="legend-dot" style={{ backgroundColor: onDark(sp.color) }} />
                       </td>
                       <td>{m.population}</td>
                       <td>{m.gdpPerCapita.toFixed(1).replace('.', ',')}</td>
@@ -182,8 +208,7 @@ export const SocietyPanel: React.FC<SocietyPanelProps> = ({ history, species, co
               })}
             </tbody>
           </table>
-          <div className="society-premise">Vale só para as regras deste modelo.</div>
-        </>
+        </div>
       )}
     </div>
   );

@@ -122,7 +122,7 @@ export const PopulationChart: React.FC<PopulationChartProps> = ({
         <>
           <div className="chart-svg-wrap">
             <svg viewBox={`0 0 ${width} ${height}`} className="chart-svg" preserveAspectRatio="none">
-              <rect x="0" y="0" width={width} height={height} rx="8" fill="#f1f5f9" />
+              <rect x="0" y="0" width={width} height={height} rx="8" fill="rgba(7, 13, 20, 0.72)" />
               {[0.25, 0.5, 0.75].map((frac) => (
                 <line
                   key={frac}
@@ -130,20 +130,20 @@ export const PopulationChart: React.FC<PopulationChartProps> = ({
                   y1={height * frac}
                   x2={width}
                   y2={height * frac}
-                  stroke="#e2e8f0"
+                  stroke="rgba(241, 236, 226, 0.08)"
                   strokeDasharray="3 3"
                   strokeWidth="1"
                 />
               ))}
               {stackedAreas.map((area) => (
-                <path key={area.id} d={area.path} fill={area.color} fillOpacity={0.9} />
+                <path key={area.id} d={area.path} fill={area.color} fillOpacity={0.86} />
               ))}
               {giniPath && (
                 <path
                   d={giniPath}
                   fill="none"
-                  stroke="#0f172a"
-                  strokeWidth="2.2"
+                  stroke="#f4efe5"
+                  strokeWidth="2.1"
                   strokeLinecap="round"
                 />
               )}

@@ -88,12 +88,12 @@ function buildSkyDome(): { mesh: THREE.Mesh; geo: THREE.SphereGeometry; mat: THR
         vec3 d = normalize(vWorldDir);
         float h = d.y;
 
-        // Deep architectural laboratory studio atmosphere (warm directional tungsten horizon, no toy blue sky)
-        vec3 zenith = vec3(0.035, 0.065, 0.118);
-        vec3 midSky = vec3(0.075, 0.125, 0.205);
-        vec3 horizon = vec3(0.165, 0.235, 0.315);
-        vec3 belowMist = vec3(0.085, 0.130, 0.195);
-        vec3 deepBelow = vec3(0.045, 0.072, 0.115);
+        // Céu editorial iluminado de atlas vivo (coerente com o mapa das sociedades)
+        vec3 zenith = vec3(0.08, 0.16, 0.27);
+        vec3 midSky = vec3(0.18, 0.31, 0.44);
+        vec3 horizon = vec3(0.36, 0.48, 0.56);
+        vec3 belowMist = vec3(0.16, 0.25, 0.34);
+        vec3 deepBelow = vec3(0.07, 0.12, 0.19);
 
         float hs = h + 0.14;
         vec3 col;

@@ -16,14 +16,14 @@ export function lookOf(s: EconomicSystem | undefined): SystemLook {
   return 'market';
 }
 
-/** Cores do mapa: os mesmos grupos, com contraste sobre o terreno. */
+/** Cores do mapa: paleta cartográfica editorial com ótimo contraste sobre terreno e UI. */
 const MAP_COLOR: Record<SystemLook, string> = {
-  market: '#f08a24',
-  plan: '#d7322c',
-  commons: '#2b2d36',
-  social: '#2f6fe0',
-  feudal: '#8a46d8',
-  klepto: '#8b98a9',
+  market: '#e08b2c',
+  plan: '#cc3b37',
+  commons: '#3f5a52',
+  social: '#3474c4',
+  feudal: '#8652bd',
+  klepto: '#8594a6',
 };
 
 export interface MapSociety {
@@ -41,6 +41,15 @@ export interface MapSociety {
   atWarWith: string[];
   allies: string[];
   gone: boolean;
+  /** Variáveis extras do mundo para papéis visíveis e lentes de visualização. */
+  gdpPerCapita?: number;
+  wellbeing?: number;
+  gini?: number;
+  unrest?: number;
+  foodLaborShare?: number;
+  soil?: number;
+  military?: number;
+  policy?: string;
 }
 
 export interface MapState {
@@ -76,6 +85,14 @@ export function mapStateFromFrame(frame: GenerationFrame, species: SpeciesConfig
         atWarWith: [...m.atWarWith],
         allies: [...m.allies],
         gone: m.gone,
+        gdpPerCapita: m.gdpPerCapita,
+        wellbeing: m.wellbeing,
+        gini: m.gini,
+        unrest: m.unrest,
+        foodLaborShare: m.foodLaborShare,
+        soil: m.soil,
+        military: m.military,
+        policy: m.policy,
       };
     });
   const battles: MapState['battles'] = [];
@@ -126,6 +143,14 @@ export function initialMapState(species: SpeciesConfig[], agents: AgentState[], 
         atWarWith: [],
         allies: [],
         gone: false,
+        gdpPerCapita: 1.5,
+        wellbeing: 0.72,
+        gini: 0.2,
+        unrest: 0.05,
+        foodLaborShare: 0.55,
+        soil: 1,
+        military: 0,
+        policy: 'manter',
       };
     });
   return { year: 0, owners: [...owners], levels: owners.map((o) => (o ? 1 : 1.5)), societies, battles: [], migrations: [], trades: [], events: [] };

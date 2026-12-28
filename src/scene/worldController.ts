@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { initialMapState, mapStateFromFrame } from '../engine/mapState';
-import { SocietyMapView, lightSocietyScene } from './societyMap';
+import { SocietyMapView, lightSocietyScene, type MapLens } from './societyMap';
+export type { MapLens };
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { DEFAULT_VOCAB } from '../engine/scenarios';
 import type {
@@ -200,6 +201,7 @@ export class World3DController {
   private poseInput!: CreaturePoseInput;
 
   public onSelectAgent?: (agentId: number | null) => void;
+  public onSelectSociety?: (societyId: string | null) => void;
   public onCameraModeChange?: (mode: CameraMode) => void;
   public onContextChange?: (lost: boolean) => void;
   public onCalloutsUpdate?: (callouts: FloatingCallout[], closeup: CloseupHudData | null) => void;
@@ -410,9 +412,10 @@ export class World3DController {
     this.ringInst.visible = !on;
     this.convictionRings.visible = !on;
     if (on) this.leaderMarker.visible = false;
-    this.scene.background = on ? new THREE.Color('#0d2f3c') : this.islandBackground;
+    this.scene.background = on ? new THREE.Color('#5a7c8c') : this.islandBackground;
     this.scene.fog = on ? null : this.islandFog;
-    this.renderer.toneMappingExposure = on ? 1.05 : 1.08;
+    this.renderer.toneMappingExposure = on ? 1.04 : 1.08;
+    this.controls.minDistance = on ? 2.6 : 4.0;
     this.controls.maxDistance = on ? 110 : 56;
     this.camera.far = on ? 320 : 220;
     this.applyInsets();
@@ -455,6 +458,11 @@ export class World3DController {
       -((e.clientY - rect.top) / rect.height) * 2 + 1,
     );
     this.raycaster.setFromCamera(ndc, this.camera);
+    if (this.onSocietyMap && this.society) {
+      const hit = this.society.pickSociety(this.raycaster);
+      this.onSelectSociety?.(hit?.societyId ?? null);
+      return;
+    }
     const hits = this.raycaster.intersectObject(this.factory.bodyInst, false);
     if (hits.length > 0 && hits[0].instanceId !== undefined) {
       const id = this.factory.instanceToAgentId[hits[0].instanceId];
@@ -469,6 +477,20 @@ export class World3DController {
 
   public setSelectedAgent(agentId: number | null): void {
     this.selectedAgentId = agentId;
+  }
+
+  public setMapLens(lens: MapLens): void {
+    this.society?.setLens(lens);
+  }
+
+  public focusSociety(societyId: string): void {
+    if (!this.onSocietyMap || !this.society) return;
+    const at = this.society.capitalOf(societyId);
+    if (!at) return;
+    this.cameraMode = 'overview';
+    this.desiredTarget.set(at.x, at.y + 0.35, at.z);
+    this.desiredCamPos.set(at.x, at.y + 5.6, at.z + 6.2);
+    this.isTransitioningCamera = true;
   }
 
   public setFollowAgent(agentId: number | null): void {
@@ -1705,6 +1727,7 @@ export class World3DController {
     this.speciesMap.clear();
     this.spotVisitorMap.clear();
     this.onSelectAgent = undefined;
+    this.onSelectSociety = undefined;
     this.onCameraModeChange = undefined;
     this.onContextChange = undefined;
     this.onCalloutsUpdate = undefined;

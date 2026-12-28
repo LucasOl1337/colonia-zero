@@ -3,26 +3,24 @@ import {
   Bot,
   Camera,
   ChevronRight,
-  ChevronsRight,
   Clapperboard,
   Crosshair,
   Download,
   Eye,
   EyeOff,
-  FastForward,
   FlaskConical,
   FolderOpen,
   History,
   ImageDown,
   Keyboard,
+  LayoutGrid,
+  MoreHorizontal,
   Pause,
   Play,
-  Plus,
   RotateCcw,
   Save,
   ScrollText,
   Settings,
-  Settings2,
   SlidersHorizontal,
   StepForward,
   Users,
@@ -76,7 +74,9 @@ import {
   type CameraMode,
   type CloseupHudData,
   type FloatingCallout,
+  type MapLens,
 } from './scene/worldController';
+import { POLICY_INFO } from './engine/societies';
 
 type SidebarTab = 'species' | 'rules' | 'batch' | 'ai';
 
@@ -128,6 +128,15 @@ const CAMERA_LABEL: Record<CameraMode, string> = {
   follow: 'Seguindo agente',
   closeup: 'Close no encontro',
 };
+
+const MAP_LENSES: Array<{ id: MapLens; label: string; hint: string }> = [
+  { id: 'world', label: 'Mundo', hint: 'Visual natural do diorama (solo, construções e personagens)' },
+  { id: 'wealth', label: 'Riqueza', hint: 'Produção por pessoa e prosperidade de cada território' },
+  { id: 'food', label: 'Fome', hint: 'Fertilidade do solo e áreas sob escassez alimentar' },
+  { id: 'power', label: 'Poder', hint: 'Força militar, guerras e descontentamento interno' },
+];
+
+const DOCK_SPEEDS: SpeedOption[] = [0.5, 1, 2, 5, MAX_SPEED];
 
 const FALLBACK_PRESET = PRESETS.find((p) => p.id === 'sistemas-vale') || PRESETS[0];
 
@@ -207,10 +216,11 @@ export function App() {
   const [events, setEvents] = useState<WorldEvent[]>([]);
   const [banner, setBanner] = useState<WorldEvent | null>(null);
   const [selectedAgent, setSelectedAgent] = useState<AgentState | null>(null);
+  const [selectedSocietyId, setSelectedSocietyId] = useState<string | null>(null);
+  const [mapLens, setMapLens] = useState<MapLens>('world');
   const [callouts, setCallouts] = useState<FloatingCallout[]>([]);
   const [closeupData, setCloseupData] = useState<CloseupHudData | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
-  const [injectId, setInjectId] = useState<string>('');
 
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const [liveLlmEnabled, setLiveLlmEnabled] = useState(boot.ai.enabled);
@@ -432,6 +442,10 @@ export function App() {
           const found = engineRef.current.agents.find((a) => a.id === agentId) || null;
           setSelectedAgent(found ? { ...found } : null);
         }
+      };
+
+      world.onSelectSociety = (societyId) => {
+        setSelectedSocietyId(societyId);
       };
 
       let lastCalloutSig = '';
@@ -693,6 +707,9 @@ export function App() {
       setLastBatch(null);
       setAiError(null);
       setSelectedAgent(null);
+      setSelectedSocietyId(null);
+      setMapLens('world');
+      worldRef.current?.setMapLens('world');
       setCallouts([]);
       endPausedRef.current = false;
       if (fastRunRef.current) fastRunRef.current.cancel = true;
@@ -810,6 +827,16 @@ export function App() {
     if (mode === 'closeup') {
       setShowCloseupBoard(true);
     }
+  }, []);
+
+  const handleMapLensChange = useCallback((lens: MapLens) => {
+    setMapLens(lens);
+    worldRef.current?.setMapLens(lens);
+  }, []);
+
+  const handleFocusSociety = useCallback((societyId: string) => {
+    setSelectedSocietyId(societyId);
+    worldRef.current?.focusSociety(societyId);
   }, []);
 
   const handleRerun = (rec: RunRecord) => {
@@ -1219,10 +1246,11 @@ export function App() {
   const activePreset = useMemo(() => PRESETS.find((p) => p.id === presetId), [presetId]);
   const scenarioInfo = SCENARIO_INFO[rules.scenario];
   const selectedSpecies = selectedAgent ? species.find((s) => s.id === selectedAgent.speciesId) : undefined;
+  const selectedSociety = selectedSocietyId ? species.find((s) => s.id === selectedSocietyId) : undefined;
+  const selectedSocietyMetrics = selectedSocietyId ? latestSnap?.societies?.[selectedSocietyId] : undefined;
   const vocab = rules.vocab;
   const govLine = governmentLine(latestSnap, species);
-  const aliveGroups = species.filter((s) => (liveCounts[s.id] || 0) > 0 || s.enabled);
-  const injectTarget = species.find((s) => s.id === injectId) ?? aliveGroups[aliveGroups.length - 1] ?? species[0];
+  const latestEvent = events[events.length - 1];
 
   const getOverlay = useCallback((): VideoOverlayState => {
     const r = rulesRef.current;
@@ -1306,92 +1334,87 @@ export function App() {
 
         {!cleanMode && (
           <header className="hud-top-left">
-            <div className="brand-pill">
-              <span className="brand-dot" />
-              <span className="brand-name">COLÔNIA ZERO</span>
-            </div>
-
-            <button type="button" className="scenario-pill" onClick={openSetup} title="Menu de configuração (M)">
-              <Settings2 size={14} />
-              <span className="scenario-pill-text">
-                <strong>{simName}</strong>
-                <small>{scenarioInfo?.label ?? rules.scenario}</small>
-              </span>
-            </button>
-
-            <div className="gen-badge" title={`Duração planejada: ${targetGenerations} ${pluralTime(vocab.timeLabel, targetGenerations)}`}>
-              <span>{vocab.timeLabel}</span>
-              <strong>{generation}</strong>
-              <small className="gen-target">/ {targetGenerations}</small>
-            </div>
-
-            <button type="button" className="hud-icon-btn" onClick={() => setHistoryOpen(true)} title="Histórico de runs">
-              <History size={15} />
-            </button>
-            <button
-              type="button"
-              className={`hud-icon-btn ${eventLogOpen ? 'active' : ''}`}
-              onClick={() => setEventLogOpen((v) => !v)}
-              title="Log de eventos (E)"
-            >
-              <ScrollText size={15} />
-            </button>
-            <div className="hud-menu-wrap">
-              <button type="button" className="hud-icon-btn" title="Salvar, carregar e exportar" onClick={() => setFileMenuOpen((v) => !v)}>
-                <Save size={15} />
+            <div className="hud-bar">
+              <button type="button" className="hud-scenario-btn" onClick={openSetup} title="Trocar ou configurar simulação (M)">
+                <LayoutGrid size={14} />
+                <span className="hud-scenario-name">{simName}</span>
               </button>
-              {fileMenuOpen && (
-                <div className="hud-menu" onMouseLeave={() => setFileMenuOpen(false)}>
-                  <button type="button" onClick={() => { setFileMenuOpen(false); void handleSaveState(true); }}>
-                    <Save size={13} /> Salvar estado em arquivo <kbd>Ctrl+S</kbd>
-                  </button>
-                  <button type="button" onClick={() => { setFileMenuOpen(false); openStateFile(); }}>
-                    <FolderOpen size={13} /> Carregar estado… <kbd>Ctrl+O</kbd>
-                  </button>
-                  <button type="button" onClick={() => { setFileMenuOpen(false); void handleSaveState(false); }}>
-                    <Save size={13} /> Salvamento rápido <kbd>F5</kbd>
-                  </button>
-                  <button type="button" onClick={() => { setFileMenuOpen(false); handleQuickLoad(); }}>
-                    <FolderOpen size={13} /> Carregar rápido <kbd>F9</kbd>
-                  </button>
-                  <div className="hud-menu-sep" />
-                  <button type="button" onClick={() => { setFileMenuOpen(false); void exportCurrentRun('csv'); }}>
-                    <Download size={13} /> Exportar dados (CSV)
-                  </button>
-                  <button type="button" onClick={() => { setFileMenuOpen(false); void exportCurrentRun('json'); }}>
-                    <Download size={13} /> Exportar run (JSON)
-                  </button>
-                  <button type="button" onClick={() => { setFileMenuOpen(false); void writeFile(`eventos_${fileSlug(simName)}_${fileStamp()}.csv`, eventsToCsv(events, species), 'text/csv;charset=utf-8', 'Log de eventos'); }}>
-                    <Download size={13} /> Exportar log de eventos (CSV)
-                  </button>
-                  {desktop() && (
-                    <>
-                      <div className="hud-menu-sep" />
+
+              <span className="hud-bar-sep" aria-hidden="true" />
+
+              <div className="hud-clock" title={`Duração planejada: ${targetGenerations} ${pluralTime(vocab.timeLabel, targetGenerations)}`}>
+                <span>{vocab.timeLabel}</span>
+                <strong>{generation}</strong>
+                <small>/ {targetGenerations}</small>
+              </div>
+
+              <span className="hud-bar-sep" aria-hidden="true" />
+
+              <button type="button" className="hud-bar-btn" onClick={() => setHistoryOpen(true)} title="Histórico de simulações">
+                <History size={14} />
+              </button>
+              <button
+                type="button"
+                className={`hud-bar-btn hud-desktop-only ${videoOpen ? 'active' : ''}`}
+                onClick={() => handleMakeVideo()}
+                title="Estúdio de vídeo"
+              >
+                <Clapperboard size={14} />
+              </button>
+
+              <div className="hud-menu-wrap">
+                <button
+                  type="button"
+                  className={`hud-bar-btn ${fileMenuOpen ? 'active' : ''}`}
+                  title="Mais ações (eventos, salvar, print, configurações)"
+                  onClick={() => setFileMenuOpen((v) => !v)}
+                >
+                  <MoreHorizontal size={15} />
+                </button>
+                {fileMenuOpen && (
+                  <div className="hud-menu" onMouseLeave={() => setFileMenuOpen(false)}>
+                    <button type="button" onClick={() => { setFileMenuOpen(false); setEventLogOpen((v) => !v); }}>
+                      <ScrollText size={13} /> Log de eventos <kbd>E</kbd>
+                    </button>
+                    <button type="button" onClick={() => { setFileMenuOpen(false); void takeScreenshot(); }}>
+                      <ImageDown size={13} /> Tirar print da cena <kbd>P</kbd>
+                    </button>
+                    <div className="hud-menu-sep" />
+                    <button type="button" onClick={() => { setFileMenuOpen(false); void handleSaveState(true); }}>
+                      <Save size={13} /> Salvar estado em arquivo <kbd>Ctrl+S</kbd>
+                    </button>
+                    <button type="button" onClick={() => { setFileMenuOpen(false); openStateFile(); }}>
+                      <FolderOpen size={13} /> Carregar estado… <kbd>Ctrl+O</kbd>
+                    </button>
+                    <button type="button" onClick={() => { setFileMenuOpen(false); void handleSaveState(false); }}>
+                      <Save size={13} /> Salvamento rápido <kbd>F5</kbd>
+                    </button>
+                    <button type="button" onClick={() => { setFileMenuOpen(false); handleQuickLoad(); }}>
+                      <FolderOpen size={13} /> Carregar rápido <kbd>F9</kbd>
+                    </button>
+                    <div className="hud-menu-sep" />
+                    <button type="button" onClick={() => { setFileMenuOpen(false); void exportCurrentRun('csv'); }}>
+                      <Download size={13} /> Exportar dados (CSV)
+                    </button>
+                    <button type="button" onClick={() => { setFileMenuOpen(false); void exportCurrentRun('json'); }}>
+                      <Download size={13} /> Exportar simulação (JSON)
+                    </button>
+                    <div className="hud-menu-sep" />
+                    <button type="button" onClick={() => { setFileMenuOpen(false); setSettingsOpen(true); }}>
+                      <Settings size={13} /> Configurações
+                    </button>
+                    <button type="button" onClick={() => { setFileMenuOpen(false); setHelpOpen(true); }}>
+                      <Keyboard size={13} /> Atalhos do teclado <kbd>?</kbd>
+                    </button>
+                    {desktop() && (
                       <button type="button" onClick={() => { setFileMenuOpen(false); void desktop()!.abrirPasta('saves'); }}>
                         <FolderOpen size={13} /> Abrir pasta dos arquivos
                       </button>
-                    </>
-                  )}
-                </div>
-              )}
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
-            <button type="button" className="hud-icon-btn" onClick={() => void takeScreenshot()} title="Tirar print (P)">
-              <ImageDown size={15} />
-            </button>
-            <button type="button" className="hud-icon-btn" onClick={() => setSettingsOpen(true)} title="Configurações">
-              <Settings size={15} />
-            </button>
-            <button type="button" className="hud-icon-btn hud-desktop-only" onClick={() => setHelpOpen(true)} title="Atalhos do teclado (?)">
-              <Keyboard size={15} />
-            </button>
-            <button
-              type="button"
-              className={`hud-icon-btn hud-desktop-only ${videoOpen ? 'active' : ''}`}
-              onClick={() => handleMakeVideo()}
-              title="Estúdio de vídeo (YouTube)"
-            >
-              <Clapperboard size={15} />
-            </button>
           </header>
         )}
 
@@ -1411,6 +1434,8 @@ export function App() {
                 contactYear={rules.societies.contactYear}
                 collapsed={chartCollapsed}
                 onToggleCollapse={() => setChartCollapsed((c) => !c)}
+                selectedSocietyId={selectedSocietyId}
+                onSelectSociety={handleFocusSociety}
               />
             ) : (
               <PopulationChart
@@ -1421,23 +1446,15 @@ export function App() {
                 onToggleCollapse={() => setChartCollapsed((c) => !c)}
               />
             )}
-            {(govLine || events.length > 0) && !chartCollapsed && (
-              <div className="hud-card timeline-card">
-                {govLine && <div className="gov-line">🏛️ {govLine}</div>}
-                {events
-                  .slice(-4)
-                  .reverse()
-                  .map((e, i) => (
-                    <div key={`${e.generation}-${i}`} className={`timeline-item kind-${e.kind}`}>
-                      <span>{EVENT_ICON[e.kind]}</span>
-                      <span className="timeline-gen">
-                        {vocab.timeLabel.slice(0, 1)}
-                        {e.generation}
-                      </span>
-                      <span className="timeline-text">{e.text}</span>
-                    </div>
-                  ))}
-              </div>
+            {(govLine || latestEvent) && !chartCollapsed && (
+              <button type="button" className="hud-card ticker-pill" onClick={() => setEventLogOpen((v) => !v)} title="Abrir histórico de eventos (E)">
+                <span className="ticker-icon">{latestEvent ? EVENT_ICON[latestEvent.kind] : '🏛️'}</span>
+                <span className="ticker-text">
+                  {latestEvent
+                    ? `${vocab.timeLabel.slice(0, 1)}${latestEvent.generation} · ${latestEvent.text}`
+                    : govLine}
+                </span>
+              </button>
             )}
           </div>
         )}
@@ -1520,6 +1537,56 @@ export function App() {
           </aside>
         )}
 
+        {rules.scenario === 'societies' && selectedSociety && selectedSocietyMetrics && !cleanMode && (
+          <aside className={`hud-card inspector-card society-inspector ${eventLogOpen ? 'beside-log' : ''}`}>
+            <div className="inspector-head">
+              <span className="legend-dot" style={{ backgroundColor: selectedSociety.color }} />
+              <strong>{selectedSociety.name}</strong>
+              <button type="button" className="icon-ghost-btn" onClick={() => setSelectedSocietyId(null)} title="Fechar">
+                ×
+              </button>
+            </div>
+            <div className="soc-xray-grid">
+              <div>
+                <span>População</span>
+                <strong>{selectedSocietyMetrics.population}</strong>
+              </div>
+              <div>
+                <span>PIB / pessoa</span>
+                <strong>{selectedSocietyMetrics.gdpPerCapita.toFixed(1).replace('.', ',')}</strong>
+              </div>
+              <div>
+                <span>Bem-estar</span>
+                <strong>{Math.round(selectedSocietyMetrics.wellbeing * 100)}%</strong>
+              </div>
+              <div>
+                <span>Fome</span>
+                <strong>{Math.round(selectedSocietyMetrics.hungerRate * 100)}%</strong>
+              </div>
+              <div>
+                <span>Tecnologia</span>
+                <strong>×{selectedSocietyMetrics.tech.toFixed(1).replace('.', ',')}</strong>
+              </div>
+              <div>
+                <span>Desigualdade</span>
+                <strong>{selectedSocietyMetrics.gini.toFixed(2).replace('.', ',')}</strong>
+              </div>
+              <div>
+                <span>Solo</span>
+                <strong>{Math.round(selectedSocietyMetrics.soil * 100)}%</strong>
+              </div>
+              <div>
+                <span>Exército</span>
+                <strong>{selectedSocietyMetrics.soldiers}</strong>
+              </div>
+            </div>
+            <div className="soc-xray-policy">
+              <span>Política: <strong>{POLICY_INFO[selectedSocietyMetrics.policy]?.label ?? selectedSocietyMetrics.policy}</strong></span>
+              {selectedSocietyMetrics.policyWhy && <small>{selectedSocietyMetrics.policyWhy}</small>}
+            </div>
+          </aside>
+        )}
+
         {!cleanMode && (
           <div className="hud-dock" ref={dockRef}>
             <button
@@ -1528,8 +1595,8 @@ export function App() {
               onClick={() => setIsPlaying((p) => !p)}
               title="Play / Pause (Espaço)"
             >
-              {isPlaying ? <Pause size={17} /> : <Play size={17} />}
-              <span>{aiBusy ? 'IA pensando…' : isPlaying ? 'Pausar' : 'Rodar'}</span>
+              {isPlaying ? <Pause size={15} /> : <Play size={15} />}
+              <span>{aiBusy ? 'IA…' : isPlaying ? 'Pausar' : 'Rodar'}</span>
             </button>
 
             <button
@@ -1541,18 +1608,7 @@ export function App() {
               }}
               title={`Avançar 1 ${vocab.timeLabel.toLowerCase()} (→)`}
             >
-              <StepForward size={16} />
-            </button>
-
-            <button
-              type="button"
-              className="dock-btn dock-btn-n"
-              disabled={Boolean(fastRun)}
-              onClick={() => void fastForward(settings.advanceN, true)}
-              title={`Avançar ${settings.advanceN} ${pluralTime(vocab.timeLabel, settings.advanceN)} (Shift+→; N nas configurações)`}
-            >
-              <ChevronsRight size={15} />
-              <small>{settings.advanceN}</small>
+              <StepForward size={15} />
             </button>
 
             <button
@@ -1560,33 +1616,27 @@ export function App() {
               className="dock-btn"
               disabled={Boolean(fastRun) || generation >= targetGenerations}
               onClick={runRemaining}
-              title={`Lote rápido: roda até ${vocab.timeLabel.toLowerCase()} ${targetGenerations} sem desenhar a cena`}
+              title={`Rodar rápido até ${vocab.timeLabel.toLowerCase()} ${targetGenerations}`}
             >
-              <Zap size={15} />
+              <Zap size={14} />
             </button>
 
             <button type="button" className="dock-btn" onClick={() => resetWorld(rules, species)} title="Reiniciar (R)">
-              <RotateCcw size={15} />
+              <RotateCcw size={14} />
             </button>
 
             <div className="dock-divider" />
 
             <div className="speed-group" role="group" aria-label="Velocidade">
-              {SPEED_OPTIONS.map((v, i) => (
+              {DOCK_SPEEDS.map((v) => (
                 <button
                   key={v}
                   type="button"
                   className={`speed-btn ${speed === v ? 'active' : ''}`}
                   onClick={() => setSpeed(v)}
-                  title={
-                    v === MAX_SPEED
-                      ? `Velocidade máxima: o máximo de gerações por quadro, sem animação (tecla ${i + 1})`
-                      : v === 20
-                        ? `Turbo 20×: sem animação; com IA ao vivo vira 5× (tecla ${i + 1})`
-                        : `Velocidade ${speedLabel(v)} (tecla ${i + 1})`
-                  }
+                  title={`Velocidade ${speedLabel(v)}`}
                 >
-                  {v === 20 ? <FastForward size={13} /> : speedLabel(v)}
+                  {speedLabel(v)}
                 </button>
               ))}
             </div>
@@ -1594,59 +1644,58 @@ export function App() {
             <div className="dock-divider" />
 
             <div className="cam-group" role="group" aria-label="Câmera">
-              <button type="button" className={`cam-btn ${cameraMode === 'overview' ? 'active' : ''}`} onClick={() => handleCameraChange('overview')} title="Visão da ilha">
+              <button type="button" className={`cam-btn ${cameraMode === 'overview' ? 'active' : ''}`} onClick={() => handleCameraChange('overview')} title="Visão livre da ilha (I)">
                 Ilha
               </button>
-              <button type="button" className={`cam-btn ${cameraMode === 'closeup' ? 'active' : ''}`} onClick={() => handleCameraChange('closeup')} title="Close-up num encontro + placar">
+              <button type="button" className={`cam-btn ${cameraMode === 'closeup' ? 'active' : ''}`} onClick={() => handleCameraChange('closeup')} title="Aproximar da ação">
                 Close
               </button>
               <button type="button" className={`cam-btn ${cameraMode === 'top' ? 'active' : ''}`} onClick={() => handleCameraChange('top')} title="Vista de cima (T)">
                 Cima
               </button>
-              <button type="button" className={`cam-btn ${cameraMode === 'cinema' ? 'active' : ''}`} onClick={() => handleCameraChange('cinema')} title="Órbita suave para vídeo (O)">
+              <button type="button" className={`cam-btn ${cameraMode === 'cinema' ? 'active' : ''}`} onClick={() => handleCameraChange('cinema')} title="Órbita cinematográfica (O)">
                 <Camera size={13} />
               </button>
-              <button
-                type="button"
-                className={`cam-btn ${cameraMode === 'follow' ? 'active' : ''}`}
-                onClick={followSelected}
-                title={selectedAgent ? 'Seguir o agente selecionado (F)' : 'Clique num bicho e depois aqui para segui-lo (F)'}
-              >
-                <Crosshair size={13} />
-              </button>
+              {selectedAgent && (
+                <button type="button" className={`cam-btn ${cameraMode === 'follow' ? 'active' : ''}`} onClick={followSelected} title="Seguir agente (F)">
+                  <Crosshair size={13} />
+                </button>
+              )}
             </div>
 
-            <div className="dock-divider" />
-
-            {injectTarget && (
-              <div className="dock-inject">
-                <select
-                  aria-label="Grupo para soltar na ilha"
-                  value={injectTarget.id}
-                  onChange={(e) => setInjectId(e.target.value)}
-                >
-                  {species.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
+            {rules.scenario === 'societies' && (
+              <>
+                <div className="dock-divider" />
+                <div className="lens-group" role="group" aria-label="Lente do mapa">
+                  {MAP_LENSES.map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      className={`cam-btn ${mapLens === l.id ? 'active' : ''}`}
+                      onClick={() => handleMapLensChange(l.id)}
+                      title={l.hint}
+                    >
+                      {l.label}
+                    </button>
                   ))}
-                </select>
-                <button
-                  type="button"
-                  className="dock-inject-btn"
-                  onClick={() => handleInjectLive(injectTarget.id, 1)}
-                  title={`Soltar +1 ${injectTarget.name} agora`}
-                  style={{ borderColor: injectTarget.color }}
-                >
-                  <Plus size={14} /> 1
-                </button>
-              </div>
+                </div>
+              </>
             )}
 
             <div className="dock-divider" />
 
-            <button type="button" className="dock-btn" onClick={() => setCleanMode(true)} title="Modo gravação limpo (H)">
-              <EyeOff size={15} />
+            <button
+              type="button"
+              className={`dock-btn dock-lab-btn ${panelOpen ? 'is-on' : ''}`}
+              onClick={() => setPanelOpen((v) => !v)}
+              title="Ajustar regras e grupos (B)"
+            >
+              <SlidersHorizontal size={14} />
+              <span>Lab</span>
+            </button>
+
+            <button type="button" className="dock-btn" onClick={() => setCleanMode(true)} title="Modo limpo sem interface (H)">
+              <EyeOff size={14} />
             </button>
           </div>
         )}
@@ -1654,12 +1703,6 @@ export function App() {
         {cleanMode && !videoOpen && (
           <button type="button" className="clean-exit-btn" onClick={() => setCleanMode(false)} title="Mostrar interface (H)">
             <Eye size={14} />
-          </button>
-        )}
-
-        {!cleanMode && !panelOpen && (
-          <button type="button" className="sidebar-reopen-btn" onClick={() => setPanelOpen(true)} title="Abrir laboratório">
-            <SlidersHorizontal size={15} /> Lab
           </button>
         )}
 

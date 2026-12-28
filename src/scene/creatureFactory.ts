@@ -28,7 +28,7 @@ export interface CreaturePoseInput {
   /** Abertura/balanço dos braços para frente. */
   armSwing: number;
   mood: CreatureMood;
-  /** 0 = aberto, 1 = piscando (usado sutilmente na intensidade/ângulo do visor). */
+  /** 0 = aberto, 1 = piscando. */
   blink: number;
   elapsed: number;
   selected: boolean;
@@ -41,54 +41,84 @@ export interface CreatureVisualProxy {
   agentId: number;
 }
 
-/**
- * Architectural ceramic humanoid figurine silhouette (adult 1:3.2 head-to-body ratio,
- * clean sculpted torso, defined shoulders, tapered neck, smooth faceted head — zero cartoon bean).
- */
-function buildArchitecturalFigurineGeo(): THREE.BufferGeometry {
+function agentHash(id: number, salt: number): number {
+  let n = Math.imul(id ^ salt, 0x9e3779b9);
+  n = Math.imul(n ^ (n >>> 13), 0xc2b2ae35);
+  return ((n ^ (n >>> 16)) >>> 0) / 4294967296;
+}
+
+/** Túnica esculpida de personagem de diorama (torso definido + barra de túnica + cintura). */
+function buildTunicTorsoGeo(): THREE.BufferGeometry {
   const pts: THREE.Vector2[] = [
-    new THREE.Vector2(0.0, 0.05),
-    new THREE.Vector2(0.16, 0.055),
-    new THREE.Vector2(0.175, 0.14),
-    new THREE.Vector2(0.165, 0.32),
-    new THREE.Vector2(0.195, 0.46),
-    new THREE.Vector2(0.24, 0.62),
-    new THREE.Vector2(0.245, 0.72),
-    new THREE.Vector2(0.16, 0.775),
-    new THREE.Vector2(0.095, 0.805), // sculpted neck
-    new THREE.Vector2(0.115, 0.85),  // jawline
-    new THREE.Vector2(0.168, 0.935), // head mid
-    new THREE.Vector2(0.155, 1.03),  // forehead
-    new THREE.Vector2(0.09, 1.095),
-    new THREE.Vector2(0.0, 1.115),
+    new THREE.Vector2(0.0, 0.08),
+    new THREE.Vector2(0.21, 0.09),
+    new THREE.Vector2(0.23, 0.22),
+    new THREE.Vector2(0.19, 0.42),
+    new THREE.Vector2(0.235, 0.6),
+    new THREE.Vector2(0.22, 0.72),
+    new THREE.Vector2(0.13, 0.78),
+    new THREE.Vector2(0.0, 0.79),
   ];
   const geo = new THREE.LatheGeometry(pts, 16);
-  // Subtle athletic depth compression (wider shoulders in X than chest depth in Z)
-  geo.scale(1.06, 1.0, 0.84);
+  geo.scale(1.06, 1.0, 0.86);
   geo.computeVertexNormals();
   return geo;
 }
 
-/** Clean recessed optical visor band on the figurine face (gives unmistakable forward facing without cartoon eyes). */
-function buildVisorGeo(): THREE.BufferGeometry {
-  const visor = new THREE.BoxGeometry(0.22, 0.052, 0.08).toNonIndexed();
-  visor.translate(0, 0.955, 0.12);
-  visor.computeVertexNormals();
-  return visor;
+/** Cabeça esculpida em tom natural separado da vestimenta (dá expressão e leitura humana imediata). */
+function buildHeadGeo(): THREE.BufferGeometry {
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.0, 0.78),
+    new THREE.Vector2(0.085, 0.79),
+    new THREE.Vector2(0.125, 0.84),
+    new THREE.Vector2(0.175, 0.94),
+    new THREE.Vector2(0.168, 1.05),
+    new THREE.Vector2(0.115, 1.12),
+    new THREE.Vector2(0.0, 1.145),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 16);
+  geo.scale(1.02, 1.0, 0.95);
+  geo.computeVertexNormals();
+  return geo;
 }
 
-/** Minimalist metallic V-chevron collar for the default archetype (replaces childish leaf sprout). */
+/** Manto curto nos ombros + cinto (cria variação de silhueta e profundidade de cor). */
+function buildMantleGeo(): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [];
+  const belt = new THREE.CylinderGeometry(0.205, 0.21, 0.065, 14).toNonIndexed();
+  belt.scale(1.06, 1.0, 0.87);
+  belt.translate(0, 0.41, 0);
+  parts.push(belt);
+
+  const cape = new THREE.CylinderGeometry(0.14, 0.26, 0.24, 12, 1, false, Math.PI * 0.65, Math.PI * 1.7).toNonIndexed();
+  cape.scale(1.05, 1.0, 0.92);
+  cape.translate(0, 0.65, -0.02);
+  parts.push(cape);
+
+  const merged = mergeGeometries(parts)!;
+  parts.forEach((p) => p.dispose());
+  merged.computeVertexNormals();
+  return merged;
+}
+
+/** Olho individual (dois por personagem, piscam com `p.blink` e inclinam no humor). */
+function buildEyeGeo(): THREE.BufferGeometry {
+  const eye = new THREE.SphereGeometry(0.026, 8, 6);
+  eye.scale(0.9, 1.15, 0.65);
+  eye.computeVertexNormals();
+  return eye;
+}
+
+/** Colarinho / gola de viajante para o arquétipo padrão. */
 function buildChevronCollarGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  for (const side of [-1, 1]) {
-    const bar = new THREE.BoxGeometry(0.145, 0.032, 0.045).toNonIndexed();
-    bar.rotateZ(side * 0.42);
-    bar.translate(side * 0.06, 0.725, 0.195);
-    parts.push(bar);
-  }
-  const ring = new THREE.TorusGeometry(0.125, 0.018, 6, 16).toNonIndexed();
+  const cap = new THREE.SphereGeometry(0.186, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.56).toNonIndexed();
+  cap.scale(1.03, 1.0, 0.98);
+  cap.translate(0, 0.985, -0.014);
+  parts.push(cap);
+  const ring = new THREE.TorusGeometry(0.135, 0.02, 6, 16).toNonIndexed();
   ring.rotateX(Math.PI / 2);
-  ring.translate(0, 0.77, 0);
+  ring.translate(0, 0.785, 0);
   parts.push(ring);
   const merged = mergeGeometries(parts)!;
   parts.forEach((p) => p.dispose());
@@ -96,14 +126,18 @@ function buildChevronCollarGeo(): THREE.BufferGeometry {
   return merged;
 }
 
-/** Angular geometric crest (adult tactical replacement for cartoon devil horns). */
+/** Elmo com cristas angulares para facções agressivas. */
 function buildAngularCrestGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
+  const helm = new THREE.SphereGeometry(0.19, 14, 8, 0, Math.PI * 2, 0, Math.PI * 0.56).toNonIndexed();
+  helm.scale(1.03, 1.0, 0.98);
+  helm.translate(0, 0.985, -0.008);
+  parts.push(helm);
   for (const side of [-1, 1]) {
-    const fin = new THREE.ConeGeometry(0.048, 0.24, 4).toNonIndexed();
-    fin.rotateZ(-side * 0.46);
+    const fin = new THREE.ConeGeometry(0.044, 0.22, 4).toNonIndexed();
+    fin.rotateZ(-side * 0.44);
     fin.rotateX(-0.12);
-    fin.translate(side * 0.14, 1.12, -0.01);
+    fin.translate(side * 0.145, 1.14, -0.01);
     parts.push(fin);
   }
   const merged = mergeGeometries(parts)!;
@@ -112,13 +146,13 @@ function buildAngularCrestGeo(): THREE.BufferGeometry {
   return merged;
 }
 
-/** Sharp metallic brow visor bar (tit-for-tat / disciplined archetype). */
+/** Sobrancelhas expressivas (olho por olho / agressivo). */
 function buildBrowVisorGeo(angled: boolean): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   for (const side of [-1, 1]) {
-    const bar = new THREE.BoxGeometry(0.125, 0.034, 0.055).toNonIndexed();
-    bar.rotateZ(angled ? -side * 0.28 : 0);
-    bar.translate(side * 0.062, angled ? 1.005 : 1.01, 0.148);
+    const bar = new THREE.BoxGeometry(0.095, 0.024, 0.036).toNonIndexed();
+    bar.rotateZ(angled ? -side * 0.34 : 0);
+    bar.translate(side * 0.062, angled ? 1.015 : 1.022, 0.158);
     parts.push(bar);
   }
   const merged = mergeGeometries(parts)!;
@@ -127,33 +161,33 @@ function buildBrowVisorGeo(angled: boolean): THREE.BufferGeometry {
   return merged;
 }
 
-/** Technical optical bridge visor (glasses archetype — crisp metallic frame). */
+/** Óculos estilizados (arquétipo analítico/pavlov). */
 function buildTechVisorGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const bar = new THREE.BoxGeometry(0.28, 0.055, 0.04).toNonIndexed();
-  bar.translate(0, 0.96, 0.155);
-  parts.push(bar);
   for (const side of [-1, 1]) {
-    const temple = new THREE.BoxGeometry(0.025, 0.026, 0.18).toNonIndexed();
-    temple.translate(side * 0.145, 0.96, 0.065);
-    parts.push(temple);
+    const rim = new THREE.TorusGeometry(0.048, 0.011, 6, 14).toNonIndexed();
+    rim.translate(side * 0.062, 0.968, 0.165);
+    parts.push(rim);
   }
+  const bridge = new THREE.BoxGeometry(0.05, 0.014, 0.018).toNonIndexed();
+  bridge.translate(0, 0.972, 0.168);
+  parts.push(bridge);
   const merged = mergeGeometries(parts)!;
   parts.forEach((p) => p.dispose());
   merged.computeVertexNormals();
   return merged;
 }
 
-/** Architectural low-profile brushed brass crown (inspired by Nano Banana concept sheet). */
+/** Coroa de latão escovado. */
 function buildCrownGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
-  const band = new THREE.CylinderGeometry(0.145, 0.135, 0.085, 10).toNonIndexed();
-  band.translate(0, 1.1, 0);
+  const band = new THREE.CylinderGeometry(0.15, 0.14, 0.082, 10).toNonIndexed();
+  band.translate(0, 1.12, 0);
   parts.push(band);
   for (let i = 0; i < 4; i++) {
     const ang = (i / 4) * Math.PI * 2 + Math.PI / 4;
-    const spire = new THREE.ConeGeometry(0.038, 0.095, 4).toNonIndexed();
-    spire.translate(Math.cos(ang) * 0.13, 1.175, Math.sin(ang) * 0.13);
+    const spire = new THREE.ConeGeometry(0.036, 0.095, 4).toNonIndexed();
+    spire.translate(Math.cos(ang) * 0.135, 1.195, Math.sin(ang) * 0.135);
     parts.push(spire);
   }
   const merged = mergeGeometries(parts)!;
@@ -162,7 +196,7 @@ function buildCrownGeo(): THREE.BufferGeometry {
   return merged;
 }
 
-/** Sleek dual telemetry gyroscope ring for AI agents. */
+/** Anel orbital luminoso para agentes de IA. */
 function buildNeuralRingGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const r1 = new THREE.TorusGeometry(0.29, 0.016, 8, 28).toNonIndexed();
@@ -178,14 +212,14 @@ function buildNeuralRingGeo(): THREE.BufferGeometry {
   return merged;
 }
 
-/** Precision vertical sensor spire (antenna archetype). */
+/** Sensor vertical (antena). */
 function buildAntennaGeo(): THREE.BufferGeometry {
   const parts: THREE.BufferGeometry[] = [];
   const stem = new THREE.CylinderGeometry(0.012, 0.02, 0.24, 6).toNonIndexed();
-  stem.translate(0, 1.2, 0);
+  stem.translate(0, 1.22, 0);
   parts.push(stem);
   const node = new THREE.OctahedronGeometry(0.048, 0).toNonIndexed();
-  node.translate(0, 1.33, 0);
+  node.translate(0, 1.35, 0);
   parts.push(node);
   const merged = mergeGeometries(parts)!;
   parts.forEach((p) => p.dispose());
@@ -193,20 +227,29 @@ function buildAntennaGeo(): THREE.BufferGeometry {
   return merged;
 }
 
+const SKIN_PALETTE = [
+  new THREE.Color('#f0cfb2'),
+  new THREE.Color('#e2b895'),
+  new THREE.Color('#ca956e'),
+  new THREE.Color('#9f6c4c'),
+  new THREE.Color('#f5ddc6'),
+];
+
 /**
- * Instanced architectural figurine renderer: renders up to 640 adult minimalist pawns
- * in ~8–11 draw calls total with zero per-frame garbage collection (high 60 fps headroom).
+ * Renderizador instanciado de miniaturas expressivas de diorama (até 640 personagens com variação
+ * individual de porte, pele, vestimenta e expressão, em ~12 draw calls e zero alocação por frame).
  */
 export class CreatureFactory {
   public readonly group = new THREE.Group();
   public readonly bodyInst: THREE.InstancedMesh;
 
   private readonly shadowInst: THREE.InstancedMesh;
+  private readonly headInst: THREE.InstancedMesh;
+  private readonly mantleInst: THREE.InstancedMesh;
   private readonly footInst: THREE.InstancedMesh;
   private readonly handInst: THREE.InstancedMesh;
-  private readonly visorInst: THREE.InstancedMesh;
+  private readonly eyeInst: THREE.InstancedMesh;
 
-  // High-contrast silhouette accessories (only drawn when count > 0)
   private readonly collarInst: THREE.InstancedMesh;
   private readonly hornsInst: THREE.InstancedMesh;
   private readonly angryBrowsInst: THREE.InstancedMesh;
@@ -229,10 +272,8 @@ export class CreatureFactory {
   private readonly leaderGlowMat: THREE.MeshBasicMaterial;
   private readonly convictionMat: THREE.MeshBasicMaterial;
 
-  // Map instanceId -> agentId for O(1) click picking
   public readonly instanceToAgentId = new Int32Array(MAX_CREATURES);
 
-  // Reusable scratch objects (ZERO per-frame allocations)
   private readonly mRoot = new THREE.Matrix4();
   private readonly mBody = new THREE.Matrix4();
   private readonly mSub = new THREE.Matrix4();
@@ -243,18 +284,19 @@ export class CreatureFactory {
   private readonly qSub = new THREE.Quaternion();
   private readonly eTmp = new THREE.Euler(0, 0, 0, 'YXZ');
   private readonly cBody = new THREE.Color();
+  private readonly cMantle = new THREE.Color();
   private readonly cFoot = new THREE.Color();
-  private readonly cVisor = new THREE.Color();
-  private readonly cDarkTint = new THREE.Color('#0f172a');
-  private readonly cSlateTint = new THREE.Color('#334155');
-  private readonly cVisorCalm = new THREE.Color('#131d2b');
-  private readonly cVisorAngry = new THREE.Color('#b91c1c');
-  private readonly cVisorHappy = new THREE.Color('#0d9488');
+  private readonly cEye = new THREE.Color();
+  private readonly cDarkTint = new THREE.Color('#1e2430');
+  private readonly cWarmTint = new THREE.Color('#f4ead8');
+  private readonly cEyeCalm = new THREE.Color('#1b222e');
+  private readonly cEyeAngry = new THREE.Color('#7f1d1d');
+  private readonly cEyeHappy = new THREE.Color('#0f5132');
 
-  // Batch cursors reset each frame
   private nBody = 0;
   private nFoot = 0;
   private nHand = 0;
+  private nEye = 0;
   private nCollar = 0;
   private nHorns = 0;
   private nAngryBrows = 0;
@@ -266,78 +308,77 @@ export class CreatureFactory {
   private nCrown = 0;
 
   constructor(textures: TextureBundle) {
-    // Ground contact AO disk
     const shadowGeo = new THREE.PlaneGeometry(0.95, 0.95);
     shadowGeo.rotateX(-Math.PI / 2);
     const shadowMat = new THREE.MeshBasicMaterial({
       map: textures.contactShadowMap,
       transparent: true,
       depthWrite: false,
-      opacity: 0.9,
+      opacity: 0.88,
     });
     this.shadowInst = this.makeInst(shadowGeo, shadowMat, MAX_CREATURES, false, false);
     this.shadowInst.renderOrder = 1;
 
-    // Matte stoneware ceramic body (clean adult silhouette)
-    const bodyGeo = buildArchitecturalFigurineGeo();
+    const bodyGeo = buildTunicTorsoGeo();
     const bodyMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       normalMap: textures.clayNormal,
-      normalScale: new THREE.Vector2(0.18, 0.18),
+      normalScale: new THREE.Vector2(0.16, 0.16),
       roughnessMap: textures.clayRoughness,
-      roughness: 0.72,
-      metalness: 0.08,
+      roughness: 0.74,
+      metalness: 0.04,
     });
     this.bodyInst = this.makeInst(bodyGeo, bodyMat, MAX_CREATURES, true, true);
 
-    // Subtle grounded base feet
-    const footGeo = new THREE.CylinderGeometry(0.068, 0.078, 0.09, 8);
-    const footMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.65, metalness: 0.16 });
+    const headGeo = buildHeadGeo();
+    const headMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.68,
+      metalness: 0.02,
+    });
+    this.headInst = this.makeInst(headGeo, headMat, MAX_CREATURES, true, true);
+
+    const mantleGeo = buildMantleGeo();
+    const mantleMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.82,
+      metalness: 0.04,
+    });
+    this.mantleInst = this.makeInst(mantleGeo, mantleMat, MAX_CREATURES, false, false);
+
+    const footGeo = new THREE.CylinderGeometry(0.068, 0.078, 0.1, 8);
+    const footMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.1 });
     this.footInst = this.makeInst(footGeo, footMat, MAX_CREATURES * 2, false, false);
 
-    // Sleek sculpted arms
     const handGeo = new THREE.CapsuleGeometry(0.052, 0.24, 4, 7);
     handGeo.translate(0, -0.12, 0);
-    const handMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.08 });
+    const handMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72, metalness: 0.04 });
     this.handInst = this.makeInst(handGeo, handMat, MAX_CREATURES * 2, false, false);
 
-    // Recessed architectural optical visor (replaces cartoon eyes, pupils, smile & rosy cheeks)
-    const visorGeo = buildVisorGeo();
-    const visorMat = new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      roughness: 0.22,
-      metalness: 0.62,
-    });
-    this.visorInst = this.makeInst(visorGeo, visorMat, MAX_CREATURES, false, false);
+    const eyeGeo = buildEyeGeo();
+    const eyeMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.2, metalness: 0.15 });
+    this.eyeInst = this.makeInst(eyeGeo, eyeMat, MAX_CREATURES * 2, false, false);
 
-    // Brushed titanium/steel & dark bronze accessory materials
-    const titaniumMat = new THREE.MeshStandardMaterial({
-      color: 0xcbd5e1,
-      roughness: 0.34,
-      metalness: 0.78,
-    });
-    const onyxMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2532,
-      roughness: 0.36,
-      metalness: 0.58,
-    });
+    const warmClothMat = new THREE.MeshStandardMaterial({ color: 0x4b4239, roughness: 0.78, metalness: 0.06 });
+    const onyxMat = new THREE.MeshStandardMaterial({ color: 0x262d38, roughness: 0.4, metalness: 0.48 });
+    const brassMat = new THREE.MeshStandardMaterial({ color: 0xd9b562, roughness: 0.34, metalness: 0.72 });
     this.goldMat = new THREE.MeshStandardMaterial({
-      color: 0xd8b464,
+      color: 0xe0bc68,
       emissive: 0x6b4e18,
       emissiveIntensity: 0.18,
       roughness: 0.3,
-      metalness: 0.84,
+      metalness: 0.82,
     });
     const neuralMat = new THREE.MeshStandardMaterial({
       color: 0x38bdf8,
       emissive: 0x0284c7,
-      emissiveIntensity: 0.62,
+      emissiveIntensity: 0.6,
       roughness: 0.22,
-      metalness: 0.72,
+      metalness: 0.7,
     });
 
     const collarGeo = buildChevronCollarGeo();
-    this.collarInst = this.makeInst(collarGeo, titaniumMat, MAX_CREATURES, false, false);
+    this.collarInst = this.makeInst(collarGeo, warmClothMat, MAX_CREATURES, false, false);
 
     const hornsGeo = buildAngularCrestGeo();
     this.hornsInst = this.makeInst(hornsGeo, onyxMat, MAX_CREATURES, true, false);
@@ -348,17 +389,16 @@ export class CreatureFactory {
     const straightBrowsGeo = buildBrowVisorGeo(false);
     this.straightBrowsInst = this.makeInst(straightBrowsGeo, onyxMat, MAX_CREATURES, false, false);
 
-    // Tilted metallic orbital ring (matches Nano Banana concept art)
     const haloGeo = new THREE.TorusGeometry(0.28, 0.018, 8, 28);
     haloGeo.rotateX(Math.PI / 2.25);
     haloGeo.rotateZ(0.22);
-    this.haloInst = this.makeInst(haloGeo, titaniumMat, MAX_CREATURES, false, false);
+    this.haloInst = this.makeInst(haloGeo, brassMat, MAX_CREATURES, false, false);
 
     const antennaGeo = buildAntennaGeo();
     this.antennaInst = this.makeInst(antennaGeo, neuralMat, MAX_CREATURES, false, false);
 
     const glassesGeo = buildTechVisorGeo();
-    this.glassesInst = this.makeInst(glassesGeo, titaniumMat, MAX_CREATURES, false, false);
+    this.glassesInst = this.makeInst(glassesGeo, brassMat, MAX_CREATURES, false, false);
 
     const neuralGeo = buildNeuralRingGeo();
     this.neuralInst = this.makeInst(neuralGeo, neuralMat, MAX_CREATURES, false, false);
@@ -366,11 +406,10 @@ export class CreatureFactory {
     const crownGeo = buildCrownGeo();
     this.crownInst = this.makeInst(crownGeo, this.goldMat, MAX_CREATURES, true, false);
 
-    // Crisp selection telemetry ring
     const selectionGeo = new THREE.RingGeometry(0.36, 0.45, 32);
     selectionGeo.rotateX(-Math.PI / 2);
     const selectionMat = new THREE.MeshBasicMaterial({
-      color: 0x5eead4,
+      color: 0xf4c553,
       transparent: true,
       opacity: 0.94,
       side: THREE.DoubleSide,
@@ -379,7 +418,6 @@ export class CreatureFactory {
     this.selectionMesh.visible = false;
     this.group.add(this.selectionMesh);
 
-    // Leader architectural crown & debate conviction rings
     this.leaderBandGeo = new THREE.CylinderGeometry(0.17, 0.15, 0.1, 16, 1, true);
     this.leaderSpikeGeo = new THREE.ConeGeometry(0.036, 0.11, 4);
     this.leaderGemGeo = new THREE.OctahedronGeometry(0.03, 0);
@@ -411,8 +449,8 @@ export class CreatureFactory {
     });
 
     this.disposables.push(
-      shadowGeo, shadowMat, bodyGeo, bodyMat, footGeo, footMat, handGeo, handMat,
-      visorGeo, visorMat, collarGeo, titaniumMat, hornsGeo, onyxMat, angryBrowsGeo, straightBrowsGeo,
+      shadowGeo, shadowMat, bodyGeo, bodyMat, headGeo, headMat, mantleGeo, mantleMat, footGeo, footMat, handGeo, handMat,
+      eyeGeo, eyeMat, collarGeo, warmClothMat, brassMat, hornsGeo, onyxMat, angryBrowsGeo, straightBrowsGeo,
       haloGeo, this.goldMat, antennaGeo, neuralMat, glassesGeo, neuralGeo, crownGeo, selectionGeo, selectionMat,
       this.leaderBandGeo, this.leaderSpikeGeo, this.leaderGemGeo, this.leaderGlowGeo, this.convictionGeo,
       this.leaderGemMat, this.leaderGlowMat, this.convictionMat,
@@ -441,6 +479,7 @@ export class CreatureFactory {
     this.nBody = 0;
     this.nFoot = 0;
     this.nHand = 0;
+    this.nEye = 0;
     this.nCollar = 0;
     this.nHorns = 0;
     this.nAngryBrows = 0;
@@ -461,13 +500,18 @@ export class CreatureFactory {
     this.instanceToAgentId[i] = p.agentId;
     this.nBody++;
 
-    // Subtle editorial ceramic toning: keeps faction colors unmistakably distinct while taming toy neon saturation
-    this.cBody.set(p.species.color).lerp(this.cSlateTint, 0.14);
-    this.cFoot.copy(this.cBody).lerp(this.cDarkTint, 0.42);
+    // Variação individual de altura, largura, pele e nuance de tecido (cada indivíduo é único!)
+    const hVar = 0.93 + agentHash(p.agentId, 11) * 0.15;
+    const wVar = 0.94 + agentHash(p.agentId, 23) * 0.13;
+    const shadeVar = 0.92 + agentHash(p.agentId, 37) * 0.16;
+    const skin = SKIN_PALETTE[Math.floor(agentHash(p.agentId, 53) * SKIN_PALETTE.length)];
 
-    // 1. Contact shadow AO disk
+    this.cBody.set(p.species.color).multiplyScalar(shadeVar);
+    this.cMantle.copy(this.cBody).lerp(agentHash(p.agentId, 71) > 0.5 ? this.cWarmTint : this.cDarkTint, 0.34);
+    this.cFoot.copy(this.cBody).lerp(this.cDarkTint, 0.48);
+
     const hopHeight = Math.max(0, p.y - p.groundY);
-    const shadowScale = Math.max(0.25, (p.scaleX * 0.9) / (1 + hopHeight * 0.85));
+    const shadowScale = Math.max(0.25, (p.scaleX * wVar * 0.9) / (1 + hopHeight * 0.85));
     this.vPos.set(p.x, p.groundY + 0.024, p.z);
     this.qRoot.identity();
     this.vScale.set(shadowScale, 1, shadowScale);
@@ -480,11 +524,10 @@ export class CreatureFactory {
       this.selectionMesh.scale.setScalar(p.scaleX);
     }
 
-    // 2. Root matrix + subtle composed body pitch/roll (tamed cartoon squash)
     this.eTmp.set(0, p.yaw, 0, 'YXZ');
     this.qRoot.setFromEuler(this.eTmp);
     this.vPos.set(p.x, p.y, p.z);
-    this.vScale.set(p.scaleX, p.scaleY, p.scaleZ);
+    this.vScale.set(p.scaleX * wVar, p.scaleY * hVar, p.scaleZ * wVar);
     this.mRoot.compose(this.vPos, this.qRoot, this.vScale);
 
     this.eTmp.set(p.pitch * 0.65, 0, p.roll * 0.65, 'YXZ');
@@ -496,14 +539,18 @@ export class CreatureFactory {
 
     this.bodyInst.setMatrixAt(i, this.mBody);
     this.bodyInst.setColorAt(i, this.cBody);
+    this.headInst.setMatrixAt(i, this.mBody);
+    this.headInst.setColorAt(i, skin);
+    this.mantleInst.setMatrixAt(i, this.mBody);
+    this.mantleInst.setColorAt(i, this.cMantle);
 
-    // 3. Grounded stepping feet
+    // Pés articulados
     for (let s = -1; s <= 1; s += 2) {
       const fIdx = this.nFoot++;
       const stepPhase = s === -1 ? p.stride : -p.stride;
-      const fy = 0.046 + Math.max(0, stepPhase) * 0.045;
-      const fz = stepPhase * 0.075;
-      this.vPos.set(s * 0.088, fy, fz);
+      const fy = 0.05 + Math.max(0, stepPhase) * 0.048;
+      const fz = stepPhase * 0.08;
+      this.vPos.set(s * 0.09, fy, fz);
       this.qSub.identity();
       this.vScale.set(1, 1, 1);
       this.mSub.compose(this.vPos, this.qSub, this.vScale);
@@ -512,13 +559,13 @@ export class CreatureFactory {
       this.footInst.setColorAt(fIdx, this.cFoot);
     }
 
-    // 4. Composed articulated arms (inspired by Veo movement study)
+    // Braços articulados expressivos
     for (let s = -1; s <= 1; s += 2) {
       const hIdx = this.nHand++;
-      const swing = (s === -1 ? p.armSwing : -p.armSwing) * 0.42;
-      const raise = THREE.MathUtils.clamp(p.armRaise * 0.65, -0.35, 0.95);
-      this.vPos.set(s * 0.255, 0.68 + Math.max(0, raise) * 0.03, 0.015);
-      this.eTmp.set(-0.12 - raise * 0.75 + swing, 0, s * (0.14 + raise * 0.28), 'YXZ');
+      const swing = (s === -1 ? p.armSwing : -p.armSwing) * 0.46;
+      const raise = THREE.MathUtils.clamp(p.armRaise * 0.72, -0.35, 1.05);
+      this.vPos.set(s * 0.245, 0.69 + Math.max(0, raise) * 0.035, 0.015);
+      this.eTmp.set(-0.12 - raise * 0.8 + swing, 0, s * (0.14 + raise * 0.3), 'YXZ');
       this.qSub.setFromEuler(this.eTmp);
       this.vScale.set(1, 1, 1);
       this.mSub.compose(this.vPos, this.qSub, this.vScale);
@@ -527,16 +574,26 @@ export class CreatureFactory {
       this.handInst.setColorAt(hIdx, this.cBody);
     }
 
-    // 5. Recessed geometric visor (mood read via subtle tint, zero cartoon eyes)
+    // Olhos expressivos com piscada real
     const acc: AccessoryKind = p.species.accessory;
     const isAngryMood = p.mood === 'angry' || acc === 'horns';
-    this.visorInst.setMatrixAt(i, this.mBody);
-    if (isAngryMood) this.cVisor.copy(this.cVisorAngry);
-    else if (p.mood === 'happy') this.cVisor.copy(this.cVisorHappy);
-    else this.cVisor.copy(this.cVisorCalm);
-    this.visorInst.setColorAt(i, this.cVisor);
+    const eyeScaleY = Math.max(0.14, 1 - p.blink * 0.86) * (p.mood === 'happy' ? 0.78 : 1);
+    if (isAngryMood) this.cEye.copy(this.cEyeAngry);
+    else if (p.mood === 'happy') this.cEye.copy(this.cEyeHappy);
+    else this.cEye.copy(this.cEyeCalm);
 
-    // 6. Distinct high-contrast architectural archetype markers
+    for (let s = -1; s <= 1; s += 2) {
+      const eIdx = this.nEye++;
+      this.vPos.set(s * 0.058, 0.968, 0.155);
+      this.qSub.identity();
+      this.vScale.set(1, eyeScaleY, 1);
+      this.mSub.compose(this.vPos, this.qSub, this.vScale);
+      this.mTmp.multiplyMatrices(this.mBody, this.mSub);
+      this.eyeInst.setMatrixAt(eIdx, this.mTmp);
+      this.eyeInst.setColorAt(eIdx, this.cEye);
+    }
+
+    // Acessórios de arquétipo
     switch (acc) {
       case 'none':
         this.collarInst.setMatrixAt(this.nCollar++, this.mBody);
@@ -549,7 +606,7 @@ export class CreatureFactory {
         this.straightBrowsInst.setMatrixAt(this.nStraightBrows++, this.mBody);
         break;
       case 'halo': {
-        this.vPos.set(0, 0.8 + Math.sin(p.elapsed * 2.2 + p.agentId) * 0.02, 0);
+        this.vPos.set(0, 0.82 + Math.sin(p.elapsed * 2.2 + p.agentId) * 0.02, 0);
         this.eTmp.set(0, p.elapsed * 0.75, 0, 'YXZ');
         this.qSub.setFromEuler(this.eTmp);
         this.vScale.set(1, 1, 1);
@@ -565,7 +622,7 @@ export class CreatureFactory {
         this.glassesInst.setMatrixAt(this.nGlasses++, this.mBody);
         break;
       case 'neural-ring': {
-        this.vPos.set(0, 1.16 + Math.sin(p.elapsed * 2.4 + p.agentId) * 0.025, 0);
+        this.vPos.set(0, 1.18 + Math.sin(p.elapsed * 2.4 + p.agentId) * 0.025, 0);
         this.eTmp.set(0, p.elapsed * 1.05, 0, 'YXZ');
         this.qSub.setFromEuler(this.eTmp);
         this.vScale.set(1, 1, 1);
@@ -592,9 +649,11 @@ export class CreatureFactory {
 
     commit(this.shadowInst, this.nBody);
     commit(this.bodyInst, this.nBody, true);
+    commit(this.headInst, this.nBody, true);
+    commit(this.mantleInst, this.nBody, true);
     commit(this.footInst, this.nFoot, true);
     commit(this.handInst, this.nHand, true);
-    commit(this.visorInst, this.nBody, true);
+    commit(this.eyeInst, this.nEye, true);
     commit(this.collarInst, this.nCollar);
     commit(this.hornsInst, this.nHorns);
     commit(this.angryBrowsInst, this.nAngryBrows);
@@ -606,7 +665,7 @@ export class CreatureFactory {
     commit(this.crownInst, this.nCrown);
   }
 
-  /** Coroa arquitetônica em latão escovado para o líder (política). */
+  /** Coroa em latão escovado para o líder (política). */
   public createLeaderMarker(): THREE.Group {
     const group = new THREE.Group();
     const crown = new THREE.Group();
