@@ -2,6 +2,14 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ScenarioId } from '../engine/types';
 import type { TextureBundle } from './textures';
+import {
+  SPRITE_URLS,
+  createBaseQuadGeo,
+  createBillboardMaterial,
+  loadArtTexture,
+  setBillboardInstance,
+  type SpriteKey,
+} from './spriteAtlas';
 
 export interface SpotFlagState {
   ownerColor: string | null;
@@ -88,12 +96,12 @@ function buildSkyDome(): { mesh: THREE.Mesh; geo: THREE.SphereGeometry; mat: THR
         vec3 d = normalize(vWorldDir);
         float h = d.y;
 
-        // Céu editorial iluminado de atlas vivo (coerente com o mapa das sociedades)
-        vec3 zenith = vec3(0.08, 0.16, 0.27);
-        vec3 midSky = vec3(0.18, 0.31, 0.44);
-        vec3 horizon = vec3(0.36, 0.48, 0.56);
-        vec3 belowMist = vec3(0.16, 0.25, 0.34);
-        vec3 deepBelow = vec3(0.07, 0.12, 0.19);
+        // Céu solar de diorama pintado à mão (harmonioso com o mapa das Sociedades)
+        vec3 zenith = vec3(0.26, 0.48, 0.64);
+        vec3 midSky = vec3(0.46, 0.67, 0.77);
+        vec3 horizon = vec3(0.75, 0.86, 0.88);
+        vec3 belowMist = vec3(0.39, 0.60, 0.68);
+        vec3 deepBelow = vec3(0.24, 0.44, 0.54);
 
         float hs = h + 0.14;
         vec3 col;
@@ -302,19 +310,19 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
   tUv.needsUpdate = true;
   topGeo.computeVertexNormals();
 
+  const meadowTex = loadArtTexture(SPRITE_URLS.texMeadow, { repeat: true });
+  meadowTex.repeat.set(5.5, 5.5);
   const grassMat = new THREE.MeshStandardMaterial({
-    map: textures.grassMap,
-    normalMap: textures.grassNormal,
-    normalScale: new THREE.Vector2(0.45, 0.45),
-    roughnessMap: textures.grassRoughness,
-    roughness: 0.92,
+    map: meadowTex,
+    roughness: 0.94,
     metalness: 0.0,
+    color: 0xe6edd6,
   });
   const meadowMesh = new THREE.Mesh(topGeo, grassMat);
   meadowMesh.receiveShadow = true;
-  meadowMesh.castShadow = false; // Huge shadow-pass savings
+  meadowMesh.castShadow = false;
   group.add(meadowMesh);
-  disposables.push(topGeo, grassMat);
+  disposables.push(topGeo, grassMat, meadowTex);
 
   // 2. Sculpted floating rock spire underside
   const underProfile: THREE.Vector2[] = [
@@ -357,6 +365,44 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
   cliffMesh.castShadow = false;
   group.add(cliffMesh);
   disposables.push(underGeo, cliffMat);
+
+  // 2b. Mar mediterrâneo pintado envolvendo a ilha + anel de espuma costeira suave
+  const seaGeo = new THREE.CircleGeometry(118, 64);
+  seaGeo.rotateX(-Math.PI / 2);
+  const seaMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uRadius: { value: radius + 0.25 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vXZ;
+      void main() {
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vXZ = wp.xz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uRadius;
+      varying vec2 vXZ;
+      void main() {
+        float dist = length(vXZ);
+        float shore = smoothstep(uRadius, uRadius + 4.8, dist);
+        float horizon = smoothstep(uRadius + 16.0, 96.0, dist);
+        vec3 shallow = vec3(0.49, 0.76, 0.79);
+        vec3 midSea  = vec3(0.32, 0.57, 0.65);
+        vec3 farSea  = vec3(0.48, 0.68, 0.74);
+        vec3 col = mix(shallow, midSea, shore);
+        col = mix(col, farSea, horizon);
+        float foam = exp(-pow(max(0.0, dist - uRadius - 0.15) * 1.45, 2.0));
+        col = mix(col, vec3(0.91, 0.97, 0.96), foam * 0.55);
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+  const seaMesh = new THREE.Mesh(seaGeo, seaMat);
+  seaMesh.position.y = -0.82;
+  group.add(seaMesh);
+  disposables.push(seaGeo, seaMat);
 
   // 3. Five distant floating satellite diorama islets for subtle atmospheric horizon depth
   const isletGeos = buildSatelliteIsletGeo();
@@ -531,8 +577,8 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     dummy.scale.set(sx, sx * 0.52, sx * 0.85);
     dummy.updateMatrix();
     pebbleInst.setMatrixAt(i, dummy.matrix);
-    const shade = 0.24 + detRand(i * 103) * 0.14;
-    tmpColor.setRGB(shade * 0.92, shade * 0.96, shade * 1.06);
+    const shade = 0.46 + detRand(i * 103) * 0.14;
+    tmpColor.setRGB(shade * 1.04, shade * 1.01, shade * 0.92);
     pebbleInst.setColorAt(i, tmpColor);
   }
   pebbleInst.instanceMatrix.needsUpdate = true;
@@ -569,6 +615,34 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
   if (bladeInst.instanceColor) bladeInst.instanceColor.needsUpdate = true;
   group.add(bladeInst);
   disposables.push(bladeGeo, bladeMat);
+
+  trunkInst.visible = false;
+  oakInst.visible = false;
+  pineInst.visible = false;
+  bushInst.visible = false;
+  bladeInst.visible = false;
+
+  // Bosques HD-2.5D pintados à mão contornando a ilha
+  const rimTreeTex = loadArtTexture(SPRITE_URLS.treesOak);
+  const rimTreeGeo = createBaseQuadGeo();
+  const rimTreeMat = createBillboardMaterial(rimTreeTex, { alphaTest: 0.36, brightness: 1.05 });
+  const rimTreeCount = 24;
+  const rimTreeInst = new THREE.InstancedMesh(rimTreeGeo, rimTreeMat, rimTreeCount);
+  rimTreeInst.frustumCulled = false;
+  for (let i = 0; i < rimTreeCount; i++) {
+    const ang = (i / rimTreeCount) * Math.PI * 2 + (detRand(i * 41) - 0.5) * 0.14;
+    const r = radius - 0.8 + (detRand(i * 37) - 0.5) * 0.45;
+    const x = Math.cos(ang) * r;
+    const z = Math.sin(ang) * r;
+    const y = getGroundY(x, z) - 0.06;
+    const s = 2.1 + detRand(i * 53) * 0.9;
+    setBillboardInstance(rimTreeInst, i, x, y, z, s, s, i % 2 === 0, (detRand(i * 59) - 0.5) * 0.05);
+    rimTreeInst.setColorAt(i, tmpColor.setRGB(0.95 + detRand(i * 61) * 0.1, 0.98, 0.94));
+  }
+  rimTreeInst.instanceMatrix.needsUpdate = true;
+  if (rimTreeInst.instanceColor) rimTreeInst.instanceColor.needsUpdate = true;
+  group.add(rimTreeInst);
+  disposables.push(rimTreeTex, rimTreeGeo, rimTreeMat, rimTreeInst);
 
   // 8. Wildflowers disabled for adult architectural laboratory aesthetic
   const flowerGeo = new THREE.DodecahedronGeometry(0.05, 0);
@@ -782,7 +856,35 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     stallFrameGeo, awningGeo, awningMat, poleGeo, poleMat, bannerGeo, bannerMat, lecternGeo, lecternMat,
   );
 
-  // 12. Politics Central Palace
+  // Props HD-2.5D ilustrados para os pontos de encontro (substituem os pratinhos/bolinhos low-poly!)
+  const spotPropKeys: SpriteKey[] = ['spotFood', 'spotEconomy', 'spotTerritory', 'spotDebate'];
+  const spotPropMeshes = new Map<SpriteKey, THREE.InstancedMesh>();
+  for (const key of spotPropKeys) {
+    const tex = loadArtTexture(SPRITE_URLS[key]);
+    const geo = createBaseQuadGeo();
+    const mat = createBillboardMaterial(tex, { alphaTest: 0.35, brightness: 1.06 });
+    const inst = new THREE.InstancedMesh(geo, mat, MAX_SPOTS);
+    inst.count = 0;
+    inst.frustumCulled = false;
+    for (let k = 0; k < MAX_SPOTS; k++) inst.setColorAt(k, tmpColor.set('#ffffff'));
+    group.add(inst);
+    spotPropMeshes.set(key, inst);
+    disposables.push(tex, geo, mat, inst);
+  }
+  const spotShadowGeo = new THREE.PlaneGeometry(1.5, 1.15).rotateX(-Math.PI / 2);
+  const spotShadowMat = new THREE.MeshBasicMaterial({
+    map: textures.contactShadowMap,
+    transparent: true,
+    depthWrite: false,
+    opacity: 0.65,
+  });
+  const spotShadowInst = new THREE.InstancedMesh(spotShadowGeo, spotShadowMat, MAX_SPOTS);
+  spotShadowInst.count = 0;
+  spotShadowInst.renderOrder = 1;
+  group.add(spotShadowInst);
+  disposables.push(spotShadowGeo, spotShadowMat, spotShadowInst);
+
+  // 12. Politics Central Palace (Cidadela HD ilustrada!)
   const palace = new THREE.Group();
   palace.visible = false;
   group.add(palace);
@@ -847,7 +949,18 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
   palaceFlag.scale.setScalar(0.9);
   palaceFlag.castShadow = true;
   palace.add(palaceFlag);
-  disposables.push(marbleMat, domeMat, plazaGeo, plazaMat, palaceBodyGeo, domeGeo, palaceFlagMat);
+  palaceBody.visible = false;
+  dome.visible = false;
+  plaza.visible = false;
+  const palaceTex = loadArtTexture(SPRITE_URLS.capSocial);
+  const palaceSpriteGeo = createBaseQuadGeo();
+  const palaceSpriteMat = createBillboardMaterial(palaceTex, { alphaTest: 0.34, brightness: 1.06 });
+  const palaceSprite = new THREE.InstancedMesh(palaceSpriteGeo, palaceSpriteMat, 1);
+  palaceSprite.frustumCulled = false;
+  setBillboardInstance(palaceSprite, 0, 0, getGroundY(0, 0) - 0.06, -0.16, 4.1, 4.1, false, 0);
+  palaceSprite.instanceMatrix.needsUpdate = true;
+  palace.add(palaceSprite);
+  disposables.push(marbleMat, domeMat, plazaGeo, plazaMat, palaceBodyGeo, domeGeo, palaceFlagMat, palaceTex, palaceSpriteGeo, palaceSpriteMat, palaceSprite);
 
   // Spot tracking state
   const centerAnchor = new THREE.Vector3(0, 0, 0);
@@ -956,7 +1069,6 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     const isSocieties = scenario === 'societies';
     const isTerritory = scenario === 'territory' || isSocieties;
     const isDebate = scenario === 'debate';
-    const isFood = scenario === 'food-dilemma';
 
     palace.visible = isPolitics;
     centerAnchor.set(0, isPolitics ? 2.6 : 1.6, isPolitics ? -0.16 : 0);
@@ -964,59 +1076,42 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
     const clamped = Math.max(4, Math.min(MAX_SPOTS, count));
     const positions = computeSpotPositions(clamped, radius - 3.3, isPolitics ? 3.0 : 0);
 
-    padInst.count = clamped;
-    stoneRingInst.count = isFood || isDebate ? clamped : 0;
-    platterInst.count = isFood ? clamped : 0;
-    breadInst.count = isFood ? clamped * 2 : isSocieties ? clamped : 0;
-    coinInst.count = isMarket ? clamped * 2 : 0;
-    crateInst.count = isSocieties ? clamped : scenario === 'territory' ? clamped * 2 : 0;
-    lecternInst.count = isDebate ? clamped * 2 : 0;
-    stallFrameInst.count = isMarket ? clamped : 0;
-    awningInst.count = isMarket ? clamped : 0;
+    padInst.count = 0;
+    stoneRingInst.count = 0;
+    platterInst.count = 0;
+    breadInst.count = 0;
+    coinInst.count = 0;
+    crateInst.count = 0;
+    lecternInst.count = 0;
+    stallFrameInst.count = 0;
+    awningInst.count = 0;
     poleInst.count = isTerritory ? clamped : 0;
     bannerInst.count = isTerritory ? clamped : 0;
+
+    const activePropKey: SpriteKey = isMarket ? 'spotEconomy' : isTerritory ? 'spotTerritory' : isDebate ? 'spotDebate' : 'spotFood';
+    for (const [k, mesh] of spotPropMeshes) {
+      mesh.count = k === activePropKey ? clamped : 0;
+      mesh.visible = mesh.count > 0;
+    }
+    const activePropMesh = spotPropMeshes.get(activePropKey)!;
+    spotShadowInst.count = clamped;
 
     for (let i = 0; i < clamped; i++) {
       const pos = positions[i];
       pos.y = getGroundY(pos.x, pos.z);
 
-      // Clearing pad
-      spotDummy.position.set(pos.x, pos.y + 0.02, pos.z);
-      spotDummy.rotation.set(0, detRand(i * 11 + 3) * Math.PI * 2, 0);
-      spotDummy.scale.set(isSocieties ? 1.24 : 1.0, 1, isSocieties ? 1.24 : 1.0);
+      const propSize = isTerritory ? 1.55 : isDebate ? 1.38 : 1.24;
+      setBillboardInstance(activePropMesh, i, pos.x, pos.y - 0.04, pos.z, propSize, propSize, i % 2 === 1, 0);
+
+      spotDummy.position.set(pos.x, pos.y + 0.015, pos.z);
+      spotDummy.rotation.set(0, 0, 0);
+      spotDummy.scale.setScalar(1);
       spotDummy.updateMatrix();
-      padInst.setMatrixAt(i, spotDummy.matrix);
-      tmpColor.set(isDebate ? '#ede1cc' : isSocieties ? NEUTRAL_OWNER_COLOR : '#ffffff');
-      padInst.setColorAt(i, tmpColor);
-
-      if (stoneRingInst.count > 0) {
-        spotDummy.position.set(pos.x, pos.y, pos.z);
-        spotDummy.rotation.set(0, detRand(i * 13 + 5) * Math.PI * 2, 0);
-        spotDummy.scale.setScalar(1);
-        spotDummy.updateMatrix();
-        stoneRingInst.setMatrixAt(i, spotDummy.matrix);
-      }
-
-      if (platterInst.count > 0) {
-        spotDummy.position.set(pos.x, pos.y + 0.04, pos.z);
-        spotDummy.rotation.set(0, 0, 0);
-        spotDummy.scale.setScalar(1);
-        spotDummy.updateMatrix();
-        platterInst.setMatrixAt(i, spotDummy.matrix);
-      }
-
-      if (isMarket) {
-        spotDummy.position.set(pos.x, pos.y, pos.z);
-        spotDummy.rotation.set(0, 0, 0);
-        spotDummy.scale.setScalar(1);
-        spotDummy.updateMatrix();
-        stallFrameInst.setMatrixAt(i, spotDummy.matrix);
-        awningInst.setMatrixAt(i, spotDummy.matrix);
-      }
+      spotShadowInst.setMatrixAt(i, spotDummy.matrix);
 
       let flag: SpotFlagState | undefined;
       if (isTerritory) {
-        spotDummy.position.set(pos.x, pos.y, pos.z - 0.5);
+        spotDummy.position.set(pos.x + 0.55, pos.y, pos.z - 0.45);
         spotDummy.rotation.set(0, 0, 0);
         spotDummy.scale.setScalar(1);
         spotDummy.updateMatrix();
@@ -1033,17 +1128,10 @@ export function createIslandDiorama(textures: TextureBundle): IslandBundle {
         baseScaleRight: isTerritory ? 0.86 : 1,
         flag,
       });
-
-      setSpotItemPose(i, 'left', 0, 0, 0, 1);
-      setSpotItemPose(i, 'right', 0, 0, 0, isTerritory ? 0.86 : 1);
     }
 
-    padInst.instanceMatrix.needsUpdate = true;
-    if (padInst.instanceColor) padInst.instanceColor.needsUpdate = true;
-    if (stoneRingInst.count > 0) stoneRingInst.instanceMatrix.needsUpdate = true;
-    if (platterInst.count > 0) platterInst.instanceMatrix.needsUpdate = true;
-    if (stallFrameInst.count > 0) stallFrameInst.instanceMatrix.needsUpdate = true;
-    if (awningInst.count > 0) awningInst.instanceMatrix.needsUpdate = true;
+    activePropMesh.instanceMatrix.needsUpdate = true;
+    spotShadowInst.instanceMatrix.needsUpdate = true;
     if (poleInst.count > 0) poleInst.instanceMatrix.needsUpdate = true;
     if (bannerInst.count > 0 && bannerInst.instanceColor) bannerInst.instanceColor.needsUpdate = true;
     commitSpotItems();

@@ -164,7 +164,7 @@ const EVENT_ICON: Record<WorldEvent['kind'], string> = {
 /** Tela de celular (em pé ou deitado) ou janela bem pequena. */
 function isCompactScreen(): boolean {
   try {
-    return typeof window !== 'undefined' && window.matchMedia('(max-width: 760px), (max-height: 500px)').matches;
+    return typeof window !== 'undefined' && window.matchMedia('(max-width: 620px), (max-height: 460px)').matches;
   } catch {
     return false;
   }
@@ -1568,7 +1568,7 @@ export function App() {
                 <strong>×{selectedSocietyMetrics.tech.toFixed(1).replace('.', ',')}</strong>
               </div>
               <div>
-                <span>Desigualdade</span>
+                <span>Gini</span>
                 <strong>{selectedSocietyMetrics.gini.toFixed(2).replace('.', ',')}</strong>
               </div>
               <div>

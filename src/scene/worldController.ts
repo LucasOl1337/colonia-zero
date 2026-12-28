@@ -227,8 +227,8 @@ export class World3DController {
 
     this.scene = new THREE.Scene();
     this.textures = createProceduralTextures();
-    this.scene.background = this.textures.skyTexture;
-    this.scene.fog = new THREE.FogExp2(0x132033, 0.0042);
+    this.scene.background = new THREE.Color('#588c9e');
+    this.scene.fog = new THREE.FogExp2(0x6398a8, 0.0022);
 
     this.camera = new THREE.PerspectiveCamera(38, width / height, 0.25, 220);
     this.camera.position.copy(this.desiredCamPos);
@@ -363,9 +363,9 @@ export class World3DController {
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
-    if (this.society) {
-      this.applyInsets();
-      if (this.cameraMode === 'overview' || this.cameraMode === 'top') this.setCameraMode(this.cameraMode);
+    this.applyInsets();
+    if (this.onSocietyMap && (this.cameraMode === 'overview' || this.cameraMode === 'top')) {
+      this.setCameraMode(this.cameraMode);
     }
   }
 
@@ -377,9 +377,9 @@ export class World3DController {
   private applyInsets(): void {
     const w = Math.max(320, this.container.clientWidth);
     const h = Math.max(240, this.container.clientHeight);
-    const panel = this.onSocietyMap ? this.container.parentElement?.querySelector<HTMLElement>('.hud-top-right') : null;
-    this.insetRight = panel && w > 900 ? panel.offsetWidth : 0;
-    if (this.insetRight > 0) this.camera.setViewOffset(w, h, this.insetRight * 0.42, 0, w, h);
+    const panel = this.container.parentElement?.querySelector<HTMLElement>('.hud-top-right');
+    this.insetRight = panel && w > 620 ? panel.offsetWidth : 0;
+    if (this.insetRight > 0) this.camera.setViewOffset(w, h, this.insetRight * 0.44, 0, w, h);
     else this.camera.clearViewOffset();
   }
 
@@ -389,8 +389,8 @@ export class World3DController {
     const h = Math.max(240, this.container.clientHeight);
     const tan = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
     const r = this.society?.radius ?? 9;
-    const byWidth = (r * 1.04) / (tan * (w / h));
-    const byHeight = (r * 0.9) / tan;
+    const byWidth = (r * 0.94) / (tan * (w / h));
+    const byHeight = (r * 0.86) / tan;
     return Math.max(byWidth, byHeight);
   }
 
@@ -488,8 +488,8 @@ export class World3DController {
     const at = this.society.capitalOf(societyId);
     if (!at) return;
     this.cameraMode = 'overview';
-    this.desiredTarget.set(at.x, at.y + 0.35, at.z);
-    this.desiredCamPos.set(at.x, at.y + 5.6, at.z + 6.2);
+    this.desiredTarget.set(at.x, at.y + 0.65, at.z);
+    this.desiredCamPos.set(at.x, at.y + 4.9, at.z + 5.8);
     this.isTransitioningCamera = true;
   }
 
@@ -1531,19 +1531,11 @@ export class World3DController {
     }
 
     candidates.sort((a, b) => b.priority - a.priority);
-    const callouts: FloatingCallout[] = candidates.slice(0, 7).map((c) => c.callout);
-
-    const events = frame.events ?? [];
-    if (events.length > 0 && progress >= 0.55) {
-      const leaderTrack = this.leaderAgentId !== null ? this.agentTracks.get(this.leaderAgentId) : undefined;
-      events.slice(0, 3).forEach((ev, i) => {
-        const nearLeader = leaderTrack && (ev.kind === 'election' || ev.kind === 'coup' || ev.kind === 'policy');
-        const anchor = nearLeader ? leaderTrack.visual.root.position : this.island.centerAnchor;
-        const p = this.projectToScreen(anchor.x, anchor.y + (nearLeader ? 1.9 : 0.6), anchor.z, w, h);
-        const x = p ? p.x : Math.round(w / 2);
-        const y = (p ? p.y : Math.round(h * 0.22)) - i * 38;
-        callouts.push({ id: `ev-${ev.generation}-${i}`, x, y, label: ev.text, tone: ev.kind });
-      });
+    const callouts: FloatingCallout[] = [];
+    for (const c of candidates) {
+      if (callouts.length >= 4) break;
+      const tooClose = callouts.some((o) => Math.abs(o.x - c.callout.x) < 92 && Math.abs(o.y - c.callout.y) < 30);
+      if (!tooClose) callouts.push(c.callout);
     }
 
     let closeup: CloseupHudData | null = null;
